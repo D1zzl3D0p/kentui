@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kentui"
+version = "0.1.0"
+description = "Interactive CLI for kenkui — convert ebooks to audiobooks locally"
+readme = "README.md"
+authors = [{ name = "Sumner MacArthur", email = "spn1kolat3sla@gmail.com" }]
+license = "GPL-3.0-or-later"
+requires-python = ">=3.12"
+classifiers = [
+  "Programming Language :: Python :: 3.12",
+  "Operating System :: OS Independent",
+]
+
+dependencies = [
+  "kenkui>=1.2.0",
+  "inquirerpy>=0.3.4",
+  "rich>=13.0.0",
+]
+
+[project.scripts]
+kentui = "kentui.__main__:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0.0", "pytest-cov>=4.0.0"]
+
+[project.urls]
+"Homepage" = "https://github.com/D1zzl3D0p/kentui"
+"Bug Tracker" = "https://github.com/D1zzl3D0p/kentui/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--tb=short"
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
