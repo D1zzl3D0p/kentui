@@ -930,6 +930,12 @@ def _prompt_quality_overrides(app_config) -> dict:
 def _init_state_from_profile(book_path, app_config, profile: dict) -> dict:
     """Build initial wizard state from last profile, falling back to app_config defaults."""
     from kenkui.services.confirmation_service import init_confirmation_state
+    _VALID_EXEC = {"local", "modal"}
+    profile = {
+        **profile,
+        "job_nlp_execution_mode": profile.get("job_nlp_execution_mode") if profile.get("job_nlp_execution_mode") in _VALID_EXEC else None,
+        "job_attribution_execution_mode": profile.get("job_attribution_execution_mode") if profile.get("job_attribution_execution_mode") in _VALID_EXEC else None,
+    }
     return init_confirmation_state(book_path, app_config, profile)
 
 
