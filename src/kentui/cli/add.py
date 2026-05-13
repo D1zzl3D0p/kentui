@@ -1560,7 +1560,7 @@ def _step_voices(state: dict, app_config) -> dict:
 def _step_characters(state: dict, app_config) -> dict:
     """Characters step: discovery method, provider, model, execution mode."""
     from InquirerPy import inquirer
-    from InquirerPy.base.control import Choice, Separator
+    from InquirerPy.base.control import Choice
     from kenkui.services.workflow_service import set_characters_config
 
     _METHODS = [
@@ -1568,11 +1568,6 @@ def _step_characters(state: dict, app_config) -> dict:
         Choice("llm",      "  llm        — use LLM provider directly"),
         Choice("booknlp",  "  booknlp    — BookNLP only (must be installed)"),
         Choice("spacy",    "  spacy      — spaCy NER only"),
-    ]
-    _EXECUTION_MODES = [
-        Choice("local",   "  local"),
-        Choice("modal",   "  modal"),
-        Choice("litellm", "  litellm"),
     ]
 
     current_method = state.get("job_character_discovery_method") or "auto"
@@ -1586,15 +1581,10 @@ def _step_characters(state: dict, app_config) -> dict:
         default=current_method,
     ))
 
-    provider, model = current_provider, current_model
+    provider, execution_mode, model = current_provider, current_exec, current_model
     if method in ("auto", "llm"):
-        provider, model = _prompt_nlp_provider(app_config)
-
-    execution_mode = _wizard_execute(inquirer.select(
-        message="Characters — execution:",
-        choices=_EXECUTION_MODES,
-        default=current_exec,
-    ))
+        overridden = app_config.model_copy(update={"nlp_provider": current_provider, "nlp_model": current_model})
+        provider, execution_mode, model = _prompt_nlp_backend(overridden, default_execution_mode=current_exec)
 
     return set_characters_config(state, method=method, provider=provider, model=model, execution_mode=execution_mode)
 
