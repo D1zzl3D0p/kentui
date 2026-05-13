@@ -1101,7 +1101,8 @@ def _prompt_nlp_backend(app_config, default_execution_mode: str = "local") -> tu
         choices.extend(cloud_choices)
 
     resolved_provider = default_provider if default_provider in model_defaults else "ollama"
-    default_backend = _backend_default(resolved_provider, default_execution_mode)
+    resolved_exec = default_execution_mode if resolved_provider == "ollama" else "local"
+    default_backend = _backend_default(resolved_provider, resolved_exec)
 
     selected = _wizard_execute(inquirer.select(
         message="NLP backend:",
