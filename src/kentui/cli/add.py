@@ -1591,30 +1591,22 @@ def _step_characters(state: dict, app_config) -> dict:
 
 def _step_attribution(state: dict, app_config) -> dict:
     """Attribution step: provider, model, execution mode (independent of discovery)."""
-    from InquirerPy import inquirer
-    from InquirerPy.base.control import Choice
     from kenkui.services.workflow_service import set_attribution_config
 
-    _EXECUTION_MODES = [
-        Choice("local",   "  local"),
-        Choice("modal",   "  modal"),
-        Choice("litellm", "  litellm"),
-    ]
-
     current_exec = state.get("job_attribution_execution_mode") or "local"
+    attr_provider = (
+        state.get("job_attribution_provider")
+        or state.get("job_nlp_provider")
+        or getattr(app_config, "nlp_provider", "ollama")
+    )
+    attr_model = (
+        state.get("job_attribution_model")
+        or state.get("job_nlp_model")
+        or getattr(app_config, "nlp_model", "llama3.2")
+    )
 
-    # Default attribution provider falls back to discovery provider
-    attr_provider = state.get("job_attribution_provider") or state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
-    attr_model = state.get("job_attribution_model") or state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
-
-    overridden_config = app_config.model_copy(update={"nlp_provider": attr_provider, "nlp_model": attr_model})
-    provider, model = _prompt_nlp_provider(overridden_config)
-
-    execution_mode = _wizard_execute(inquirer.select(
-        message="Attribution — execution:",
-        choices=_EXECUTION_MODES,
-        default=current_exec,
-    ))
+    overridden = app_config.model_copy(update={"nlp_provider": attr_provider, "nlp_model": attr_model})
+    provider, execution_mode, model = _prompt_nlp_backend(overridden, default_execution_mode=current_exec)
 
     return set_attribution_config(state, provider=provider, model=model, execution_mode=execution_mode)
 
