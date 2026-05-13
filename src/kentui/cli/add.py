@@ -1685,14 +1685,24 @@ def _step_summary_characters(state: dict, app_config) -> str:
     exec_mode = state.get("job_nlp_execution_mode") or "local"
     if method == "booknlp":
         return f"booknlp · {exec_mode}"
-    return f"{method} · {provider} · {model} · {exec_mode}"
+    backend_label = f"Ollama ({exec_mode})" if provider == "ollama" else provider.capitalize()
+    return f"{method} · {backend_label} · {model}"
 
 
 def _step_summary_attribution(state: dict, app_config) -> str:
-    provider = state.get("job_attribution_provider") or state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
-    model = (state.get("job_attribution_model") or state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")).split("/")[-1]
+    provider = (
+        state.get("job_attribution_provider")
+        or state.get("job_nlp_provider")
+        or getattr(app_config, "nlp_provider", "ollama")
+    )
+    model = (
+        state.get("job_attribution_model")
+        or state.get("job_nlp_model")
+        or getattr(app_config, "nlp_model", "llama3.2")
+    ).split("/")[-1]
     exec_mode = state.get("job_attribution_execution_mode") or "local"
-    return f"{provider} · {model} · {exec_mode}"
+    backend_label = f"Ollama ({exec_mode})" if provider == "ollama" else provider.capitalize()
+    return f"{backend_label} · {model}"
 
 
 def _step_summary_generate(state: dict, app_config) -> str:
