@@ -1073,6 +1073,49 @@ def _prompt_nlp_provider(app_config) -> tuple[str, str]:
     return chosen_provider, chosen_model
 
 
+def _prompt_nlp_backend(app_config, default_execution_mode: str = "local") -> tuple[str, str, str]:
+    """Prompt for NLP backend in one step. Returns (provider, execution_mode, model)."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice, Separator
+    from kenkui.config import load_provider_credentials
+
+    default_provider = getattr(app_config, "nlp_provider", "ollama")
+    default_model = getattr(app_config, "nlp_model", "llama3.2")
+
+    creds = load_provider_credentials()
+    model_defaults: dict[str, str] = {"ollama": default_model}
+    cloud_choices: list = []
+    for provider, c in creds.items():
+        if c.api_key:
+            cloud_choices.append(Choice(f"{provider}:local", f"  {provider.capitalize()}"))
+            model_defaults[provider] = (
+                c.default_model or (_CLOUD_PROVIDER_MODELS.get(provider) or [provider])[0]
+            )
+
+    choices: list = [
+        Choice("ollama:local", "  Ollama — this machine  (local · free)"),
+        Choice("ollama:modal", "  Ollama — Modal         (remote GPU · paid)"),
+    ]
+    if cloud_choices:
+        choices.append(Separator("── Cloud APIs ──────────────────────────────"))
+        choices.extend(cloud_choices)
+
+    resolved_provider = default_provider if default_provider in model_defaults else "ollama"
+    default_backend = _backend_default(resolved_provider, default_execution_mode)
+
+    selected = _wizard_execute(inquirer.select(
+        message="NLP backend:",
+        choices=choices,
+        default=default_backend,
+    ))
+
+    provider, execution_mode = _parse_backend(selected)
+    current_model = model_defaults.get(provider, default_model)
+    model = _prompt_nlp_model(provider, current_model)
+
+    return provider, execution_mode, model
+
+
 def _setup_multi_voice(state: dict, app_config) -> dict:
     """Configure multi-voice mode with deferred NLP scan. Returns updated state.
 
