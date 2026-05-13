@@ -37,6 +37,10 @@ class TestParseBackend:
         from kentui.cli.add import _parse_backend
         assert _parse_backend("google:local") == ("google", "local")
 
+    def test_bare_value_no_colon(self):
+        from kentui.cli.add import _parse_backend
+        assert _parse_backend("ollama") == ("ollama", "local")
+
 
 class TestStepSummaryCharacters:
     def _make_config(self, provider="ollama", model="llama3.2"):
@@ -88,6 +92,15 @@ class TestStepSummaryCharacters:
         }
         result = _step_summary_characters(state, self._make_config())
         assert result == "booknlp · local"
+
+    def test_spacy_method(self):
+        from kentui.cli.add import _step_summary_characters
+        state = {
+            "job_character_discovery_method": "spacy",
+            "job_nlp_execution_mode": "local",
+        }
+        result = _step_summary_characters(state, self._make_config())
+        assert result == "spacy · local"
 
 
 class TestStepSummaryAttribution:
