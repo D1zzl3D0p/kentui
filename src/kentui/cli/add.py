@@ -939,93 +939,6 @@ def _state_to_profile(state: dict) -> dict:
     return confirmation_state_to_profile(state)
 
 
-def _print_status_panel(state: dict, app_config) -> None:
-    """Print a read-only Rich panel showing current job settings above the hub menu."""
-    from rich.panel import Panel
-
-    mode = state.get("narration_mode", "single")
-    voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
-    chapter_selection = state.get("chapter_selection", {})
-    preset = chapter_selection.get("preset", getattr(app_config, "default_chapter_preset", "content-only"))
-    included = chapter_selection.get("included", [])
-    chapter_count = f"{len(included)} selected" if included else "preset"
-    quality_overrides = state.get("quality_overrides") or {}
-
-    if state.get("chapter_voices"):
-        mode_str = "Chapter-voice"
-        nlp_str = "—"
-    elif mode == "multi":
-        nlp_provider = state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
-        nlp_model = state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
-        mode_str = "Multi-voice"
-        nlp_str = f"{nlp_provider} · {nlp_model}"
-    else:
-        mode_str = "Single narrator"
-        nlp_str = "—"
-
-    temp = quality_overrides.get("job_temp") or getattr(app_config, "temp", 0.7)
-    steps = quality_overrides.get("job_lsd_decode_steps") or getattr(app_config, "lsd_decode_steps", 1)
-    bitrate = getattr(app_config, "m4b_bitrate", "96k")
-    series_slug = state.get("series_slug")
-    series_manifest = state.get("_series_manifest")
-    series_label = getattr(series_manifest, "name", None) or series_slug or "None"
-
-    book_path_obj = state.get("_book_path")
-    output_dir = state.get("output_dir") or (str(book_path_obj.parent) if book_path_obj and hasattr(book_path_obj, "parent") else "")
-
-    lines = [
-        f"  [bold]Mode:[/bold]          {mode_str}",
-        f"  [bold]NLP:[/bold]           {nlp_str}",
-        f"  [bold]TTS Provider:[/bold]  pocket-tts · local",
-        f"  [bold]Output:[/bold]        {output_dir}",
-        f"  [bold]Narrator:[/bold]      {voice}",
-        f"  [bold]Series:[/bold]        {series_label}",
-        f"  [bold]Chapters:[/bold]      {preset} ({chapter_count})",
-        f"  [bold]Quality:[/bold]       temp {temp} · {steps} LSD steps · {bitrate}",
-    ]
-
-    panel = Panel(
-        "\n".join(lines),
-        title="Current Settings",
-        expand=False,
-        border_style="dim",
-    )
-    console.print(panel)
-
-
-def _build_confirmation_choices(state: dict, app_config) -> list:
-    """Build InquirerPy select choices for the confirmation screen."""
-    from InquirerPy.base.control import Choice
-
-    voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
-    default_voice = getattr(app_config, "default_voice", "alba")
-    mode = state.get("narration_mode", "single")
-    has_chapter_voices = bool(state.get("chapter_voices"))
-    voice_tag = (
-        "[DEFAULT]"
-        if (voice == default_voice and mode == "single" and not has_chapter_voices)
-        else "[CUSTOM]"
-    )
-    series_slug = state.get("series_slug")
-    series_manifest = state.get("_series_manifest")
-    series_name = getattr(series_manifest, "name", None) or series_slug or "None"
-
-    chapter_selection = state.get("chapter_selection", {})
-    chapter_preset = chapter_selection.get("preset", getattr(app_config, "default_chapter_preset", "content-only"))
-    default_preset = getattr(app_config, "default_chapter_preset", "content-only")
-    chapter_tag = "[DEFAULT]" if chapter_preset == default_preset else "[CUSTOM]"
-
-    return [
-        Choice(value="submit",    name="  Submit Job"),
-        Choice(value="voice",     name=f"  Narrator Voice              {voice}  {voice_tag} →"),
-        Choice(value="chapters",  name=f"  Chapters                    {chapter_preset}  {chapter_tag} →"),
-        Choice(value="narration", name="  Narration Mode →"),
-        Choice(value="series",    name=f"  Series                      {series_name} →"),
-        Choice(value="advanced",  name="  Advanced Options →"),
-        Choice(value="cancel",    name="  Cancel"),
-    ]
-
-
 def _submenu_chapters(state: dict, app_config) -> dict:
     """Chapter selection submenu. Returns updated state."""
     from InquirerPy import inquirer
@@ -1054,42 +967,6 @@ def _submenu_chapters(state: dict, app_config) -> dict:
     return state
 
 
-def _submenu_narration_mode(state: dict, app_config) -> dict:
-    """Narration Mode top-level submenu. Returns updated state."""
-    from InquirerPy import inquirer
-    from kenkui.services.workflow_service import reset_voice_mode, set_single_voice_mode
-
-    mode_label = _describe_mode_for_menu(state, app_config)
-
-    action = _wizard_execute(inquirer.select(
-        message="Narration Mode",
-        choices=[
-            {"name": f"Keep current ({mode_label})", "value": "keep"},
-            {"name": "Change mode / provider…", "value": "mode"},
-            {"name": "Reset to defaults (single narrator)", "value": "reset"},
-            {"name": "Back", "value": "back"},
-        ],
-    ))
-    if action == "reset":
-        state = reset_voice_mode(state, app_config)
-    elif action == "mode":
-        mode = _wizard_execute(inquirer.select(
-            message="Narration mode:",
-            choices=[
-                {"name": "Single narrator  — one voice reads everything", "value": "single"},
-                {"name": "Multi-voice (NLP) — voice per character (scan runs before job)", "value": "multi"},
-                {"name": "Chapter-voice    — assign a voice per chapter", "value": "chapter"},
-            ],
-        ))
-        if mode == "single":
-            state = set_single_voice_mode(state)
-        elif mode == "multi":
-            state = _setup_multi_voice(state, app_config)
-        elif mode == "chapter":
-            state = _setup_chapter_voice(state)
-    return state
-
-
 def _edit_narrator_voice(state: dict, app_config) -> dict:
     """Prompt for the job's narrator/fallback voice and update state."""
     voice = _prompt_voice(
@@ -1102,69 +979,6 @@ def _edit_narrator_voice(state: dict, app_config) -> dict:
         speaker_voices["NARRATOR"] = voice
         new_state["speaker_voices"] = speaker_voices
     return new_state
-
-
-def _describe_mode_for_menu(state: dict, app_config) -> str:
-    """Short label for current narration mode shown in the Narration Mode submenu."""
-    mode = state.get("narration_mode", "single")
-    if state.get("chapter_voices"):
-        return "chapter-voice"
-    if mode == "multi":
-        provider = state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
-        model = state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
-        return f"multi-voice · {provider} · {model}"
-    return "single narrator"
-
-
-def _submenu_advanced(state: dict, app_config) -> dict:
-    """Advanced Options — organized by pipeline stage."""
-    from InquirerPy import inquirer
-
-    while True:
-        action = _wizard_execute(inquirer.select(
-            message="Advanced Options",
-            choices=[
-                {"name": "pocket-tts Quality        temp, generation steps, EOS, noise clamp →", "value": "tts_quality"},
-                {"name": "Audio Encoding            bitrate, pauses, chapter titles →", "value": "encoding"},
-                {"name": "Audio Post-Processing     enable/disable effects chain →", "value": "postprocessing"},
-                {"name": "Text Preprocessing        apostrophe/contraction handling →", "value": "text_prep"},
-                {"name": "Output Location           where the audiobook file goes →", "value": "output"},
-                {"name": "NLP Settings              model and provider for character scan →", "value": "nlp_settings"},
-                {"name": "Voice Management          browse, audition, exclude voices →", "value": "voices"},
-                {"name": "Back", "value": "back"},
-            ],
-        ))
-        if action == "tts_quality":
-            state = _submenu_tts_quality(state, app_config)
-        elif action == "encoding":
-            state = _submenu_audio_encoding(state, app_config)
-        elif action == "postprocessing":
-            state = _submenu_post_processing(state, app_config)
-        elif action == "text_prep":
-            state = _submenu_text_preprocessing(state, app_config)
-        elif action == "output":
-            state = _submenu_output_location(state, app_config)
-        elif action == "nlp_settings":
-            state = _submenu_nlp_settings(state, app_config)
-        elif action == "voices":
-            _submenu_manage_voices(state, app_config)
-        else:
-            break
-    return state
-
-
-def _submenu_nlp_settings(state: dict, app_config) -> dict:
-    """NLP provider/model settings for multi-voice jobs."""
-    from InquirerPy import inquirer
-
-    if state.get("narration_mode") != "multi":
-        console.print("[dim]NLP settings only apply in Multi-voice mode.[/dim]")
-        return state
-
-    provider, nlp_model = _prompt_nlp_provider(app_config)
-    state["job_nlp_provider"] = provider
-    state["job_nlp_model"] = nlp_model
-    return state
 
 
 _CLOUD_PROVIDER_MODELS: dict[str, list[str]] = {
@@ -1185,6 +999,17 @@ _CLOUD_PROVIDER_MODELS: dict[str, list[str]] = {
         "gemini/gemini-2.5-pro-preview-03-25",
     ],
 }
+
+
+def _backend_default(provider: str, execution_mode: str) -> str:
+    """Return compound backend key, e.g. 'ollama:local'."""
+    return f"{provider}:{execution_mode}"
+
+
+def _parse_backend(value: str) -> tuple[str, str]:
+    """Split 'ollama:modal' into ('ollama', 'modal')."""
+    provider, _, mode = value.partition(":")
+    return provider, mode or "local"
 
 
 def _prompt_nlp_model(provider: str, current_model: str) -> str:
@@ -1625,43 +1450,328 @@ def _submenu_manage_voices(state: dict, app_config) -> None:
 
 
 def _state_to_job_kwargs(state: dict) -> dict:
-    """Convert hub-and-spoke state dict to job kwargs."""
+    """Convert wizard state dict to job kwargs."""
     from kenkui.services.job_service import build_job_kwargs_from_state
     return build_job_kwargs_from_state(state)
 
 
-def _run_confirmation_screen(book_path: Path, app_config) -> "dict | None":
-    """Hub-and-spoke confirmation screen. Returns job kwargs or None if cancelled."""
+# ---------------------------------------------------------------------------
+# Step sub-screens (mode-first wizard)
+# ---------------------------------------------------------------------------
+
+
+def _step_parse(state: dict, app_config) -> dict:
+    """Parse step: chapter selection."""
+    book_path = state["_book_path"]
+    try:
+        chapter_selection = _prompt_chapter_preset_and_selection(book_path)
+        return {**state, "chapter_selection": chapter_selection}
+    except (KeyboardInterrupt, EOFError):
+        raise
+    except Exception as exc:
+        console.print(f"[yellow]Could not load chapter list: {exc}[/yellow]")
+        return state
+
+
+def _step_voice(state: dict, app_config) -> dict:
+    """Voice step (single-voice): narrator voice selection."""
+    return _edit_narrator_voice(state, app_config)
+
+
+def _step_voices(state: dict, app_config) -> dict:
+    """Voices step (multi/chapter-voice): narrator voice, series, and chapter assignment."""
     from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice, Separator
+
+    mode = state.get("narration_mode", "multi")
+
+    if mode == "chapter":
+        return _setup_chapter_voice(state)
+
+    # Multi-voice: narrator voice + series
+    while True:
+        voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
+        series_slug = state.get("series_slug")
+        series_manifest = state.get("_series_manifest")
+        series_name = getattr(series_manifest, "name", None) or series_slug or "None"
+
+        action = _wizard_execute(inquirer.select(
+            message="Voices",
+            choices=[
+                Choice("voice",  f"  Narrator / fallback voice   {voice} →"),
+                Choice("series", f"  Series                      {series_name} →"),
+                Separator("────────────────────────────────────────────"),
+                Choice("back",   "  ← Back"),
+            ],
+        ))
+        if action == "back" or action is None:
+            break
+        elif action == "voice":
+            state = _edit_narrator_voice(state, app_config)
+        elif action == "series":
+            state = _edit_series(state)
+    return state
+
+
+def _step_characters(state: dict, app_config) -> dict:
+    """Characters step: discovery method, provider, model, execution mode."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice, Separator
+    from kenkui.services.workflow_service import set_characters_config
+
+    _METHODS = [
+        Choice("auto",     "  auto       — try BookNLP, fall back to LLM"),
+        Choice("llm",      "  llm        — use LLM provider directly"),
+        Choice("booknlp",  "  booknlp    — BookNLP only (must be installed)"),
+        Choice("spacy",    "  spacy      — spaCy NER only"),
+    ]
+    _EXECUTION_MODES = [
+        Choice("local",   "  local"),
+        Choice("modal",   "  modal"),
+        Choice("litellm", "  litellm"),
+    ]
+
+    current_method = state.get("job_character_discovery_method") or "auto"
+    current_provider = state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
+    current_model = state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
+    current_exec = state.get("job_nlp_execution_mode") or "local"
+
+    method = _wizard_execute(inquirer.select(
+        message="Characters — discovery method:",
+        choices=_METHODS,
+        default=current_method,
+    ))
+
+    provider, model = current_provider, current_model
+    if method in ("auto", "llm"):
+        provider, model = _prompt_nlp_provider(app_config)
+
+    execution_mode = _wizard_execute(inquirer.select(
+        message="Characters — execution:",
+        choices=_EXECUTION_MODES,
+        default=current_exec,
+    ))
+
+    return set_characters_config(state, method=method, provider=provider, model=model, execution_mode=execution_mode)
+
+
+def _step_attribution(state: dict, app_config) -> dict:
+    """Attribution step: provider, model, execution mode (independent of discovery)."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice
+    from kenkui.services.workflow_service import set_attribution_config
+
+    _EXECUTION_MODES = [
+        Choice("local",   "  local"),
+        Choice("modal",   "  modal"),
+        Choice("litellm", "  litellm"),
+    ]
+
+    current_exec = state.get("job_attribution_execution_mode") or "local"
+
+    # Default attribution provider falls back to discovery provider
+    attr_provider = state.get("job_attribution_provider") or state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
+    attr_model = state.get("job_attribution_model") or state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
+
+    overridden_config = app_config.model_copy(update={"nlp_provider": attr_provider, "nlp_model": attr_model})
+    provider, model = _prompt_nlp_provider(overridden_config)
+
+    execution_mode = _wizard_execute(inquirer.select(
+        message="Attribution — execution:",
+        choices=_EXECUTION_MODES,
+        default=current_exec,
+    ))
+
+    return set_attribution_config(state, provider=provider, model=model, execution_mode=execution_mode)
+
+
+def _step_generate(state: dict, app_config) -> dict:
+    """Generate step: TTS execution, quality, encoding, post-processing, text prep, output."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice, Separator
+    from kenkui.services.workflow_service import set_tts_execution_mode
+
+    _TTS_EXECUTION = [
+        Choice("local", "  local   — run pocket-tts on this machine"),
+        Choice("modal", "  modal   — run via Modal cloud"),
+    ]
+
+    while True:
+        current_tts_exec = state.get("tts_execution_mode") or "local"
+        has_quality = bool(state.get("quality_overrides"))
+        current_bitrate = (state.get("quality_overrides") or {}).get("job_m4b_bitrate") or getattr(app_config, "m4b_bitrate", "96k")
+        current_temp = (state.get("quality_overrides") or {}).get("job_temp") or getattr(app_config, "temp", 0.7)
+
+        action = _wizard_execute(inquirer.select(
+            message="Generate",
+            choices=[
+                Choice("tts_exec",      f"  TTS Execution           {current_tts_exec} →"),
+                Choice("tts_quality",   f"  pocket-tts Quality      {'custom' if has_quality else 'defaults'} · temp {current_temp} →"),
+                Choice("encoding",      f"  Audio Encoding          {current_bitrate} →"),
+                Choice("postproc",      "  Post-Processing →"),
+                Choice("textprep",      "  Text Preprocessing →"),
+                Choice("output",        "  Output Location →"),
+                Choice("voices",        "  Voice Management →"),
+                Separator("────────────────────────────────────────────"),
+                Choice("back",          "  ← Back"),
+            ],
+        ))
+        if action == "back" or action is None:
+            break
+        elif action == "tts_exec":
+            mode = _wizard_execute(inquirer.select(
+                message="TTS execution mode:",
+                choices=_TTS_EXECUTION,
+                default=current_tts_exec,
+            ))
+            state = set_tts_execution_mode(state, mode)
+        elif action == "tts_quality":
+            state = _submenu_tts_quality(state, app_config)
+        elif action == "encoding":
+            state = _submenu_audio_encoding(state, app_config)
+        elif action == "postproc":
+            state = _submenu_post_processing(state, app_config)
+        elif action == "textprep":
+            state = _submenu_text_preprocessing(state, app_config)
+        elif action == "output":
+            state = _submenu_output_location(state, app_config)
+        elif action == "voices":
+            _submenu_manage_voices(state, app_config)
+    return state
+
+
+# ---------------------------------------------------------------------------
+# Step overview helpers
+# ---------------------------------------------------------------------------
+
+
+def _step_summary_parse(state: dict, app_config) -> str:
+    chapter_sel = state.get("chapter_selection", {})
+    preset = chapter_sel.get("preset", getattr(app_config, "default_chapter_preset", "content-only"))
+    included = chapter_sel.get("included", [])
+    return f"{preset} · {len(included)} chapters" if included else preset
+
+
+def _step_summary_characters(state: dict, app_config) -> str:
+    method = state.get("job_character_discovery_method") or "auto"
+    provider = state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
+    model = (state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")).split("/")[-1]
+    exec_mode = state.get("job_nlp_execution_mode") or "local"
+    if method == "booknlp":
+        return f"booknlp · {exec_mode}"
+    return f"{method} · {provider} · {model} · {exec_mode}"
+
+
+def _step_summary_attribution(state: dict, app_config) -> str:
+    provider = state.get("job_attribution_provider") or state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
+    model = (state.get("job_attribution_model") or state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")).split("/")[-1]
+    exec_mode = state.get("job_attribution_execution_mode") or "local"
+    return f"{provider} · {model} · {exec_mode}"
+
+
+def _step_summary_generate(state: dict, app_config) -> str:
+    tts_exec = state.get("tts_execution_mode") or "local"
+    bitrate = (state.get("quality_overrides") or {}).get("job_m4b_bitrate") or getattr(app_config, "m4b_bitrate", "96k")
+    temp = (state.get("quality_overrides") or {}).get("job_temp") or getattr(app_config, "temp", 0.7)
+    return f"{tts_exec} · {bitrate} · temp {temp}"
+
+
+def _build_step_choices(state: dict, app_config, mode: str) -> list:
+    """Build InquirerPy select choices for the step overview screen."""
+    from InquirerPy.base.control import Choice, Separator
+
+    voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
+    series_slug = state.get("series_slug")
+    series_manifest = state.get("_series_manifest")
+    series_label = getattr(series_manifest, "name", None) or series_slug
+
+    parse_summary = _step_summary_parse(state, app_config)
+    gen_summary = _step_summary_generate(state, app_config)
+
+    if mode == "single":
+        choices = [
+            Choice("step_parse",    f"  [1] Parse        {parse_summary} →"),
+            Choice("step_voice",    f"  [2] Voice        {voice} →"),
+            Choice("step_generate", f"  [3] Generate     {gen_summary} →"),
+        ]
+    elif mode == "chapter":
+        chapter_voices = state.get("chapter_voices") or {}
+        voices_summary = f"{len(chapter_voices)} chapters assigned" if chapter_voices else "not configured"
+        choices = [
+            Choice("step_parse",    f"  [1] Parse        {parse_summary} →"),
+            Choice("step_voices",   f"  [2] Voices       {voices_summary} →"),
+            Choice("step_generate", f"  [3] Generate     {gen_summary} →"),
+        ]
+    else:  # multi
+        voices_summary = voice
+        if series_label:
+            voices_summary += f" · series: {series_label}"
+        char_summary = _step_summary_characters(state, app_config)
+        attr_summary = _step_summary_attribution(state, app_config)
+        choices = [
+            Choice("step_parse",       f"  [1] Parse        {parse_summary} →"),
+            Choice("step_characters",  f"  [2] Characters   {char_summary} →"),
+            Choice("step_attribution", f"  [3] Attribution  {attr_summary} →"),
+            Choice("step_voices",      f"  [4] Voices       {voices_summary} →"),
+            Choice("step_generate",    f"  [5] Generate     {gen_summary} →"),
+        ]
+
+    choices += [
+        Separator("────────────────────────────────────────────"),
+        Choice("submit", "  Submit Job"),
+        Choice("cancel", "  Cancel"),
+    ]
+    return choices
+
+
+# ---------------------------------------------------------------------------
+# Step wizard entry point
+# ---------------------------------------------------------------------------
+
+
+def _run_step_wizard(book_path: Path, app_config) -> "dict | None":
+    """Mode-first, step-based wizard. Returns job kwargs or None if cancelled."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice
     from .add_profile import load_last_profile, save_last_profile
+
+    mode = _wizard_execute(inquirer.select(
+        message="Narration mode:",
+        choices=[
+            Choice("single",  "  Single narrator  — one voice reads everything"),
+            Choice("multi",   "  Multi-voice (NLP) — voice per character (scan runs before job)"),
+            Choice("chapter", "  Chapter-voice    — assign a voice per chapter"),
+        ],
+    ))
 
     profile = load_last_profile()
     state = _init_state_from_profile(book_path, app_config, profile)
+    state["narration_mode"] = mode
 
     while True:
-        _print_status_panel(state, app_config)
-        choices = _build_confirmation_choices(state, app_config)
         action = _wizard_execute(inquirer.select(
             message=f"kentui — {book_path.name}",
-            choices=choices,
-            max_height="60%",
+            choices=_build_step_choices(state, app_config, mode),
+            max_height="70%",
         ))
 
         if action == "submit":
             save_last_profile(_state_to_profile(state))
             return _state_to_job_kwargs(state)
-        elif action == "voice":
-            state = _edit_narrator_voice(state, app_config)
-        elif action == "chapters":
-            state = _submenu_chapters(state, app_config)
-        elif action == "series":
-            state = _edit_series(state)
-        elif action == "narration":
-            state = _submenu_narration_mode(state, app_config)
-        elif action == "advanced":
-            state = _submenu_advanced(state, app_config)
         elif action is None or action == "cancel":
             return None
+        elif action == "step_parse":
+            state = _step_parse(state, app_config)
+        elif action == "step_voice":
+            state = _step_voice(state, app_config)
+        elif action == "step_voices":
+            state = _step_voices(state, app_config)
+        elif action == "step_characters":
+            state = _step_characters(state, app_config)
+        elif action == "step_attribution":
+            state = _step_attribution(state, app_config)
+        elif action == "step_generate":
+            state = _step_generate(state, app_config)
 
 
 # ---------------------------------------------------------------------------
@@ -1857,7 +1967,7 @@ def cmd_add(args) -> int:
             return _run_job_with_progress(config)
 
         # Interactive wizard
-        job_kwargs = _run_confirmation_screen(book_path, app_config)
+        job_kwargs = _run_step_wizard(book_path, app_config)
         if job_kwargs is None:
             return 0  # User cancelled
 
