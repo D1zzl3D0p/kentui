@@ -486,3 +486,34 @@ class TestPrepareMultiVoiceRestore:
 
         assert result["speaker_voices"] == {"Alice": "cosette"}
         assert result["annotated_chapters_path"] == str(mock_cache)
+
+    def test_no_cache_passes_use_cache_false_to_fast_scan(
+        self, job_kwargs, book_path, app_config, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_restore_from_cache",
+            lambda _: None,
+        )
+
+        mock_run_fast = MagicMock(return_value=MagicMock(characters=[]))
+        monkeypatch.setattr(
+            "kentui.cli.add._run_fast_scan",
+            mock_run_fast,
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_multivoice_character_voices",
+            lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
+        )
+        mock_cache = tmp_path / "attr_cache.json"
+        mock_cache.write_text("{}")
+        monkeypatch.setattr(
+            "kentui.cli.add._run_full_analysis",
+            lambda *a, **kw: (MagicMock(), mock_cache),
+        )
+
+        from kentui.cli.add import _prepare_multi_voice
+
+        _prepare_multi_voice(job_kwargs, book_path, app_config)
+
+        mock_run_fast.assert_called_once()
+        assert mock_run_fast.call_args.kwargs.get("use_cache") is False

@@ -286,38 +286,42 @@ def _run_fast_scan(
     nlp_provider: str | None = None,
     series_slug: str | None = None,
     discovery_method: str | None = None,
+    use_cache: bool = True,
 ):
     """Run Stage 1-2 NLP character scan. Returns FastScanResult or None.
 
     Checks for existing cached rosters first and prompts the user to reuse one
     or run a fresh scan (enabling side-by-side comparison of discovery methods).
+    Pass use_cache=False to skip the internal cache-restore prompt entirely
+    (e.g. when the caller already handled cache restoration via an upfront picker).
     """
     import kenkui
     from kenkui.nlp import list_cached_rosters
 
-    use_cache = True
-    cached_rosters = list_cached_rosters(book_path)
-    if cached_rosters:
-        from InquirerPy import inquirer
+    _use_cache = use_cache  # local mutable alias
+    if _use_cache:
+        cached_rosters = list_cached_rosters(book_path)
+        if cached_rosters:
+            from InquirerPy import inquirer
 
-        choices = []
-        for meta in cached_rosters:
-            label = meta.description or f"{meta.method} · {meta.provider}"
-            ts = f"  [{meta.created_at[:19]}]" if meta.created_at else ""
-            choices.append({"name": f"Reuse:  {label}{ts}", "value": ("reuse", meta)})
-        choices.append({"name": "Run fresh character discovery", "value": ("fresh", None)})
+            choices = []
+            for meta in cached_rosters:
+                label = meta.description or f"{meta.method} · {meta.provider}"
+                ts = f"  [{meta.created_at[:19]}]" if meta.created_at else ""
+                choices.append({"name": f"Reuse:  {label}{ts}", "value": ("reuse", meta)})
+            choices.append({"name": "Run fresh character discovery", "value": ("fresh", None)})
 
-        action, meta = _wizard_execute(inquirer.select(
-            message="Character discovery cache found — reuse or run fresh?",
-            choices=choices,
-        ))
+            action, meta = _wizard_execute(inquirer.select(
+                message="Character discovery cache found — reuse or run fresh?",
+                choices=choices,
+            ))
 
-        if action == "reuse" and meta is not None:
-            try:
-                return meta.load()
-            except Exception as exc:
-                console.print(f"[yellow]Could not load cache ({exc}). Running fresh.[/yellow]")
-        use_cache = False  # user chose fresh (or cache load failed)
+            if action == "reuse" and meta is not None:
+                try:
+                    return meta.load()
+                except Exception as exc:
+                    console.print(f"[yellow]Could not load cache ({exc}). Running fresh.[/yellow]")
+            _use_cache = False  # user chose fresh (or cache load failed)
 
     kenkui_method = _WIZARD_TO_KENKUI_METHOD.get(discovery_method or "auto", "auto")
     console.print(f"[cyan]Scanning characters in '{book_path.name}'…[/cyan]")
@@ -336,7 +340,7 @@ def _run_fast_scan(
                 nlp_provider=nlp_provider,
                 series_slug=series_slug,
                 discovery_method=kenkui_method,
-                use_cache=use_cache,
+                use_cache=_use_cache,
                 progress_callback=lambda pct, msg: prog.update(prog_task, description=msg or "Scanning…"),
             )
             prog.update(prog_task, description="Character scan complete")
@@ -2221,6 +2225,7 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             nlp_provider=nlp_provider,
             series_slug=series_slug,
             discovery_method=discovery_method,
+            use_cache=False,  # upfront picker already showed all caches
         )
         if scan_result is None:
             from InquirerPy import inquirer
