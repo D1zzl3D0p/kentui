@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sys
 import types
-import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -177,6 +176,31 @@ class TestFindAllCaches:
         assert kind == "attribution"
         assert provider == "anthropic"
 
+    def test_attribution_sorted_newest_first(self, setup):
+        import os
+        import time as _time
+        from kenkui.nlp import book_hash
+        from kentui.cli.add import _find_all_caches
+
+        book_path, cache_dir = setup
+        h = book_hash(book_path)
+
+        old_file = cache_dir / f"{h}.json"          # will map to "ollama"
+        new_file = cache_dir / f"{h}-anthropic.json"  # will map to "anthropic"
+
+        old_file.write_text(json.dumps({"characters": [], "chapters": [], "book_hash": h}), encoding="utf-8")
+        new_file.write_text(json.dumps({"characters": [], "chapters": [], "book_hash": h}), encoding="utf-8")
+
+        now = _time.time()
+        os.utime(old_file, (now - 3600, now - 3600))  # 1 hour ago
+        os.utime(new_file, (now, now))                  # now
+
+        result = _find_all_caches(book_path)
+        attr_entries = [e for e in result if e[0] == "attribution"]
+        assert len(attr_entries) == 2
+        assert attr_entries[0][2] == "anthropic"  # newer file first
+        assert attr_entries[1][2] == "ollama"     # older file second
+
     def test_missing_dir_returns_empty(self, tmp_path, monkeypatch):
         import kenkui.nlp
 
@@ -309,6 +333,23 @@ class TestPromptRestoreFromCache:
         monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
 
         monkeypatch.setattr(kenkui.nlp, "get_cached_result", lambda book_path, provider=None: None)
+
+        from kentui.cli.add import _prompt_restore_from_cache
+
+        result = _prompt_restore_from_cache(book_path)
+        assert result is None
+
+    def test_attribution_load_exception_returns_none(self, book_path, monkeypatch, tmp_path):
+        import kenkui.nlp
+        from unittest.mock import MagicMock
+
+        attr_path = tmp_path / "x.json"
+        attr_entry = self._make_attribution_entry(path=attr_path)
+        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [attr_entry])
+        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
+
+        mock_get = MagicMock(side_effect=RuntimeError("disk error"))
+        monkeypatch.setattr(kenkui.nlp, "get_cached_result", mock_get)
 
         from kentui.cli.add import _prompt_restore_from_cache
 
