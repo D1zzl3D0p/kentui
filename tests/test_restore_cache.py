@@ -439,9 +439,10 @@ class TestPrepareMultiVoiceRestore:
 
         mock_cache = tmp_path / "attr_cache.json"
         mock_cache.write_text("{}")
+        mock_run_full = MagicMock(return_value=(MagicMock(), mock_cache))
         monkeypatch.setattr(
             "kentui.cli.add._run_full_analysis",
-            lambda *a, **kw: (MagicMock(), mock_cache),
+            mock_run_full,
         )
 
         from kentui.cli.add import _prepare_multi_voice
@@ -450,6 +451,7 @@ class TestPrepareMultiVoiceRestore:
 
         assert result["speaker_voices"] == {"Bob": "jean"}
         assert result["annotated_chapters_path"] == str(mock_cache)
+        mock_run_full.assert_called_once()
 
     def test_no_cache_runs_full_pipeline(
         self, job_kwargs, book_path, app_config, tmp_path, monkeypatch

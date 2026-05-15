@@ -354,21 +354,23 @@ def _run_full_analysis(
     attribution_provider: str | None = None,
     attribution_model: str | None = None,
     discovery_method: str | None = None,
+    use_cache: bool = True,
 ) -> "tuple[object | None, Path | None]":
     """Run full NLP attribution pipeline. Returns (NLPResult, cache_path) or (None, None).
 
     Checks for an existing cached attribution result first and prompts the user
-    to reuse it or run fresh.
+    to reuse it or run fresh.  Pass use_cache=False to skip the cache-restore
+    prompt entirely (e.g. when the caller already handled cache restoration).
     """
     import datetime
     import kenkui
     from kenkui.nlp import attribution_cache_path, cache_result, get_cached_result
 
     cache_provider = attribution_provider or nlp_provider
-    use_cache = True
+    _use_cache = use_cache
 
     cache_file = attribution_cache_path(book_path, cache_provider)
-    if cache_file.exists():
+    if _use_cache and cache_file.exists():
         cached = get_cached_result(book_path, provider=cache_provider)
         if cached is not None:
             ts = datetime.datetime.fromtimestamp(
@@ -385,7 +387,7 @@ def _run_full_analysis(
             ))
             if action == "reuse":
                 return cached, cache_file
-            use_cache = False  # user chose fresh
+            _use_cache = False  # user chose fresh
 
     kenkui_method = _WIZARD_TO_KENKUI_METHOD.get(discovery_method or "auto", "auto")
     console.print(f"[cyan]Running NLP attribution on '{book_path.name}'…[/cyan]")
@@ -405,7 +407,7 @@ def _run_full_analysis(
                 discovery_method=kenkui_method,
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
-                use_cache=use_cache,
+                use_cache=_use_cache,
                 progress_callback=lambda pct, msg: prog.update(prog_task, description=msg or "Attributing…"),
             )
             prog.update(prog_task, description="Attribution complete")
@@ -2191,6 +2193,9 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
 
     # Upfront cache check — may skip NLP steps entirely
     restored = _prompt_restore_from_cache(book_path)
+    # When restoring from any cache the user already saw (and implicitly declined)
+    # the attribution cache in the upfront picker — don't show it again.
+    _skip_attribution_cache = restored is not None
 
     if restored is not None:
         kind, result, cache_path = restored
@@ -2247,6 +2252,7 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
         attribution_provider=attribution_provider,
         attribution_model=attribution_model,
         discovery_method=discovery_method,
+        use_cache=not _skip_attribution_cache,
     )
     if cache_path:
         job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_path)}
