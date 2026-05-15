@@ -2178,7 +2178,10 @@ def _run_job_with_progress(config) -> int:
 
 
 def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
-    """For multi-voice jobs: run fast_scan, prompt voice assignments, run attribution.
+    """For multi-voice jobs: check NLP caches upfront, run fast_scan, prompt voice assignments, run attribution.
+
+    If cached roster or attribution data exists for the book, prompts the user to restore from it.
+    Restoring from attribution skips both NLP steps. Restoring from a roster skips only fast_scan.
 
     Returns updated job_kwargs with speaker_voices and annotated_chapters_path set.
     Falls back to single-voice on failure.

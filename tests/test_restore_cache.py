@@ -452,6 +452,7 @@ class TestPrepareMultiVoiceRestore:
         assert result["speaker_voices"] == {"Bob": "jean"}
         assert result["annotated_chapters_path"] == str(mock_cache)
         mock_run_full.assert_called_once()
+        assert mock_run_full.call_args.kwargs.get("use_cache") is False
 
     def test_no_cache_runs_full_pipeline(
         self, job_kwargs, book_path, app_config, tmp_path, monkeypatch
