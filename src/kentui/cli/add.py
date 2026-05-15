@@ -2189,38 +2189,55 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
     series_slug = job_kwargs.get("series_slug")
     narrator_voice = job_kwargs.get("voice", "alba")
 
-    # Stage 1-2: character scan
-    scan_result = _run_fast_scan(
-        book_path, nlp_model,
-        nlp_provider=nlp_provider,
-        series_slug=series_slug,
-        discovery_method=discovery_method,
-    )
-    if scan_result is None:
-        from InquirerPy import inquirer
-        from InquirerPy.base.control import Choice
+    # Upfront cache check — may skip NLP steps entirely
+    restored = _prompt_restore_from_cache(book_path)
 
-        console.print("[red]Character scan failed.[/red]")
-        action = _wizard_execute(inquirer.select(
-            message="How do you want to proceed?",
-            choices=[
-                Choice("single", "Continue in single-voice mode"),
-                Choice("cancel", "Cancel — abort the job"),
-            ],
-        ))
-        if action == "cancel" or action is None:
-            raise KeyboardInterrupt("User cancelled after scan failure")
-        job_kwargs = {**job_kwargs, "narration_mode": "single"}
-        job_kwargs.pop("speaker_voices", None)
-        return job_kwargs
+    if restored is not None:
+        kind, result, cache_path = restored
+        speaker_voices = _prompt_multivoice_character_voices(
+            result,
+            narrator_voice,
+            excluded_voices=[narrator_voice],
+        )
+        job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
 
-    # Interactive voice assignment
-    speaker_voices = _prompt_multivoice_character_voices(
-        scan_result,
-        narrator_voice,
-        excluded_voices=[narrator_voice],
-    )
-    job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
+        if kind == "attribution" and cache_path:
+            # Full restoration: skip both character scan and attribution
+            job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_path)}
+            return job_kwargs
+        # kind == "roster": skip character scan, fall through to attribution below
+    else:
+        # No cache restored — run Stage 1-2 character scan
+        scan_result = _run_fast_scan(
+            book_path, nlp_model,
+            nlp_provider=nlp_provider,
+            series_slug=series_slug,
+            discovery_method=discovery_method,
+        )
+        if scan_result is None:
+            from InquirerPy import inquirer
+            from InquirerPy.base.control import Choice
+
+            console.print("[red]Character scan failed.[/red]")
+            action = _wizard_execute(inquirer.select(
+                message="How do you want to proceed?",
+                choices=[
+                    Choice("single", "Continue in single-voice mode"),
+                    Choice("cancel", "Cancel — abort the job"),
+                ],
+            ))
+            if action == "cancel" or action is None:
+                raise KeyboardInterrupt("User cancelled after scan failure")
+            job_kwargs = {**job_kwargs, "narration_mode": "single"}
+            job_kwargs.pop("speaker_voices", None)
+            return job_kwargs
+
+        speaker_voices = _prompt_multivoice_character_voices(
+            scan_result,
+            narrator_voice,
+            excluded_voices=[narrator_voice],
+        )
+        job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
 
     # Stage 3-4: full attribution (needed for per-segment speaker labels)
     _, cache_path = _run_full_analysis(

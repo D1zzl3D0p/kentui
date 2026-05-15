@@ -355,3 +355,131 @@ class TestPromptRestoreFromCache:
 
         result = _prompt_restore_from_cache(book_path)
         assert result is None
+
+
+# ---------------------------------------------------------------------------
+# TestPrepareMultiVoiceRestore
+# ---------------------------------------------------------------------------
+
+
+class TestPrepareMultiVoiceRestore:
+    """Integration tests for _prepare_multi_voice cache-restore branching."""
+
+    @pytest.fixture()
+    def job_kwargs(self):
+        return {
+            "voice": "alba",
+            "job_nlp_provider": "ollama",
+            "job_nlp_model": "llama3.2",
+            "job_character_discovery_method": "auto",
+            "job_attribution_provider": "ollama",
+            "job_attribution_model": "llama3.2",
+        }
+
+    @pytest.fixture()
+    def app_config(self):
+        cfg = MagicMock()
+        cfg.nlp_provider = "ollama"
+        cfg.nlp_model = "llama3.2"
+        return cfg
+
+    @pytest.fixture()
+    def book_path(self, tmp_path):
+        p = tmp_path / "book.epub"
+        p.write_bytes(b"PK\x03\x04fake epub content")
+        return p
+
+    def test_attribution_restored_skips_both_nlp_steps(
+        self, job_kwargs, book_path, app_config, monkeypatch
+    ):
+        mock_nlp_result = MagicMock()
+        cache_path = Path("/tmp/cache.json")
+
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_restore_from_cache",
+            lambda _: ("attribution", mock_nlp_result, cache_path),
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_multivoice_character_voices",
+            lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._run_fast_scan",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._run_full_analysis",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
+        )
+
+        from kentui.cli.add import _prepare_multi_voice
+
+        result = _prepare_multi_voice(job_kwargs, book_path, app_config)
+
+        assert result["speaker_voices"] == {"Alice": "cosette"}
+        assert result["annotated_chapters_path"] == "/tmp/cache.json"
+
+    def test_roster_restored_skips_scan_runs_attribution(
+        self, job_kwargs, book_path, app_config, tmp_path, monkeypatch
+    ):
+        mock_roster_result = MagicMock()
+
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_restore_from_cache",
+            lambda _: ("roster", mock_roster_result, None),
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_multivoice_character_voices",
+            lambda result, narrator_voice, excluded_voices=None, **kw: {"Bob": "jean"},
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._run_fast_scan",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
+        )
+
+        mock_cache = tmp_path / "attr_cache.json"
+        mock_cache.write_text("{}")
+        monkeypatch.setattr(
+            "kentui.cli.add._run_full_analysis",
+            lambda *a, **kw: (MagicMock(), mock_cache),
+        )
+
+        from kentui.cli.add import _prepare_multi_voice
+
+        result = _prepare_multi_voice(job_kwargs, book_path, app_config)
+
+        assert result["speaker_voices"] == {"Bob": "jean"}
+        assert result["annotated_chapters_path"] == str(mock_cache)
+
+    def test_no_cache_runs_full_pipeline(
+        self, job_kwargs, book_path, app_config, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_restore_from_cache",
+            lambda _: None,
+        )
+
+        mock_scan = MagicMock()
+        mock_scan.characters = []
+        mock_cache = tmp_path / "attr_cache.json"
+        mock_cache.write_text("{}")
+
+        monkeypatch.setattr(
+            "kentui.cli.add._run_fast_scan",
+            lambda *a, **kw: mock_scan,
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_multivoice_character_voices",
+            lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._run_full_analysis",
+            lambda *a, **kw: (MagicMock(), mock_cache),
+        )
+
+        from kentui.cli.add import _prepare_multi_voice
+
+        result = _prepare_multi_voice(job_kwargs, book_path, app_config)
+
+        assert result["speaker_voices"] == {"Alice": "cosette"}
+        assert result["annotated_chapters_path"] == str(mock_cache)
