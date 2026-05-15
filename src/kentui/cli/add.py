@@ -272,15 +272,54 @@ def _prompt_chapter_preset_and_selection(book_path: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 
+_WIZARD_TO_KENKUI_METHOD: dict[str, str] = {
+    "auto": "auto",
+    "llm": "llm",
+    "booknlp": "booknlp",
+    "spacy": "spacy",
+}
+
+
 def _run_fast_scan(
     book_path: Path,
     nlp_model: str,
     nlp_provider: str | None = None,
     series_slug: str | None = None,
+    discovery_method: str | None = None,
 ):
-    """Run Stage 1-2 NLP character scan. Returns FastScanResult or None."""
-    import kenkui
+    """Run Stage 1-2 NLP character scan. Returns FastScanResult or None.
 
+    Checks for existing cached rosters first and prompts the user to reuse one
+    or run a fresh scan (enabling side-by-side comparison of discovery methods).
+    """
+    import kenkui
+    from kenkui.nlp import list_cached_rosters
+
+    use_cache = True
+    cached_rosters = list_cached_rosters(book_path)
+    if cached_rosters:
+        from InquirerPy import inquirer
+
+        choices = []
+        for meta in cached_rosters:
+            label = meta.description or f"{meta.method} · {meta.provider}"
+            ts = f"  [{meta.created_at[:19]}]" if meta.created_at else ""
+            choices.append({"name": f"Reuse:  {label}{ts}", "value": ("reuse", meta)})
+        choices.append({"name": "Run fresh character discovery", "value": ("fresh", None)})
+
+        action, meta = _wizard_execute(inquirer.select(
+            message="Character discovery cache found — reuse or run fresh?",
+            choices=choices,
+        ))
+
+        if action == "reuse" and meta is not None:
+            try:
+                return meta.load()
+            except Exception as exc:
+                console.print(f"[yellow]Could not load cache ({exc}). Running fresh.[/yellow]")
+        use_cache = False  # user chose fresh (or cache load failed)
+
+    kenkui_method = _WIZARD_TO_KENKUI_METHOD.get(discovery_method or "auto", "auto")
     console.print(f"[cyan]Scanning characters in '{book_path.name}'…[/cyan]")
 
     with Progress(
@@ -296,6 +335,8 @@ def _run_fast_scan(
                 nlp_model=nlp_model,
                 nlp_provider=nlp_provider,
                 series_slug=series_slug,
+                discovery_method=kenkui_method,
+                use_cache=use_cache,
                 progress_callback=lambda pct, msg: prog.update(prog_task, description=msg or "Scanning…"),
             )
             prog.update(prog_task, description="Character scan complete")
@@ -310,11 +351,43 @@ def _run_full_analysis(
     nlp_model: str,
     nlp_provider: str | None = None,
     series_slug: str | None = None,
+    attribution_provider: str | None = None,
+    attribution_model: str | None = None,
+    discovery_method: str | None = None,
 ) -> "tuple[object | None, Path | None]":
-    """Run full NLP attribution pipeline. Returns (NLPResult, cache_path) or (None, None)."""
-    import kenkui
-    from kenkui.nlp import cache_result
+    """Run full NLP attribution pipeline. Returns (NLPResult, cache_path) or (None, None).
 
+    Checks for an existing cached attribution result first and prompts the user
+    to reuse it or run fresh.
+    """
+    import datetime
+    import kenkui
+    from kenkui.nlp import attribution_cache_path, cache_result, get_cached_result
+
+    cache_provider = attribution_provider or nlp_provider
+    use_cache = True
+
+    cache_file = attribution_cache_path(book_path, cache_provider)
+    if cache_file.exists():
+        cached = get_cached_result(book_path, provider=cache_provider)
+        if cached is not None:
+            ts = datetime.datetime.fromtimestamp(
+                cache_file.stat().st_mtime
+            ).strftime("%Y-%m-%d %H:%M:%S")
+            from InquirerPy import inquirer
+
+            action = _wizard_execute(inquirer.select(
+                message=f"Quote attribution cache found [{ts}] — reuse or run fresh?",
+                choices=[
+                    {"name": f"Reuse cached attribution  [{ts}]", "value": "reuse"},
+                    {"name": "Run fresh attribution (overwrites cache)", "value": "fresh"},
+                ],
+            ))
+            if action == "reuse":
+                return cached, cache_file
+            use_cache = False  # user chose fresh
+
+    kenkui_method = _WIZARD_TO_KENKUI_METHOD.get(discovery_method or "auto", "auto")
     console.print(f"[cyan]Running NLP attribution on '{book_path.name}'…[/cyan]")
 
     with Progress(
@@ -329,6 +402,10 @@ def _run_full_analysis(
                 str(book_path),
                 nlp_model=nlp_model,
                 series_slug=series_slug,
+                discovery_method=kenkui_method,
+                attribution_provider=attribution_provider,
+                attribution_model=attribution_model,
+                use_cache=use_cache,
                 progress_callback=lambda pct, msg: prog.update(prog_task, description=msg or "Attributing…"),
             )
             prog.update(prog_task, description="Attribution complete")
@@ -337,11 +414,138 @@ def _run_full_analysis(
             return None, None
 
     try:
-        cache_path = cache_result(result, book_path, provider=nlp_provider)
-        return result, cache_path
+        new_cache_path = cache_result(result, book_path, provider=cache_provider)
+        return result, new_cache_path
     except Exception as exc:
         console.print(f"[yellow]Could not cache NLP result: {exc}[/yellow]")
         return result, None
+
+
+# ---------------------------------------------------------------------------
+# Cache discovery + restore helpers
+# ---------------------------------------------------------------------------
+
+
+def _find_all_caches(book_path: Path) -> list:
+    """Return a flat list of typed cache entries for *book_path*, newest-first.
+
+    Returns a combined list: roster 2-tuples ``("roster", meta)`` first (newest
+    first), then attribution 4-tuples ``("attribution", path, provider,
+    mtime_str)`` (newest first).  Returns an empty list when the nlp_cache dir
+    does not exist or contains no matching files.
+    """
+    from kenkui.nlp import list_cached_rosters, attribution_cache_path, book_hash
+
+    # -- Roster entries -------------------------------------------------------
+    roster_entries: list = []
+    for meta in list_cached_rosters(book_path):
+        roster_entries.append(("roster", meta))
+
+    # -- Attribution entries --------------------------------------------------
+    cache_dir = attribution_cache_path(book_path).parent
+    if not cache_dir.exists():
+        return roster_entries  # may already be empty
+
+    h = book_hash(book_path)
+    import datetime
+
+    attribution_raw: list = []
+    for f in cache_dir.glob(f"{h}*.json"):
+        stem = f.stem
+        # Exclude roster and chunk files
+        if "-roster" in stem or "-chunk-" in stem:
+            continue
+        # Infer provider from filename stem: "{hash}" → ollama, "{hash}-{provider}" → provider
+        suffix = stem[len(h):]  # everything after the hash
+        if suffix == "":
+            provider = "ollama"
+        elif suffix.startswith("-"):
+            provider = suffix[1:]
+        else:
+            continue  # unexpected format — skip
+        mtime = f.stat().st_mtime
+        mtime_str = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+        attribution_raw.append((mtime, f, provider, mtime_str))
+
+    attribution_raw.sort(key=lambda t: t[0], reverse=True)
+    attribution_entries = [
+        ("attribution", f, provider, mtime_str)
+        for _, f, provider, mtime_str in attribution_raw
+    ]
+
+    return roster_entries + attribution_entries
+
+
+def _prompt_restore_from_cache(book_path: Path) -> "tuple | None":
+    """Show an InquirerPy picker to restore NLP data from cache or run fresh.
+
+    Returns one of:
+    - ``("roster", fast_scan_result, None)`` when a roster cache is chosen
+    - ``("attribution", nlp_result, path)`` when an attribution cache is chosen
+    - ``None`` when the user picks "Run fresh" or no caches exist
+    """
+    entries = _find_all_caches(book_path)
+    if not entries:
+        return None
+
+    from InquirerPy import inquirer
+    from InquirerPy.separator import Separator
+    from kenkui.nlp import get_cached_result
+
+    roster_entries = [e for e in entries if e[0] == "roster"]
+    attribution_entries = [e for e in entries if e[0] == "attribution"]
+
+    choices: list = []
+
+    for entry in roster_entries:
+        _, meta = entry
+        label = f"[Roster]    {meta.method} · {meta.provider} · {meta.model}  [{meta.created_at[:16]}]"
+        choices.append({"name": label, "value": entry})
+
+    if roster_entries and attribution_entries:
+        choices.append(Separator("────────────────────────────────────"))
+
+    for entry in attribution_entries:
+        _, path, provider, mtime_str = entry
+        label = f"[Complete]  {provider}  [{mtime_str}]"
+        choices.append({"name": label, "value": entry})
+
+    choices.append(Separator("────────────────────────────────────"))
+    choices.append({"name": "Run fresh character discovery", "value": None})
+
+    selected = _wizard_execute(
+        inquirer.select(
+            message="Restore from NLP cache — or run fresh?",
+            choices=choices,
+        )
+    )
+
+    if selected is None:
+        return None
+
+    kind = selected[0]
+
+    if kind == "roster":
+        _, meta = selected
+        try:
+            fast_scan_result = meta.load()
+            return ("roster", fast_scan_result, None)
+        except Exception as exc:
+            console.print(f"[yellow]Could not load roster cache ({exc}). Running fresh.[/yellow]")
+            return None
+
+    if kind == "attribution":
+        _, path, provider, mtime_str = selected
+        try:
+            nlp_result = get_cached_result(book_path, provider=provider)
+        except Exception:
+            nlp_result = None
+        if nlp_result is not None:
+            return ("attribution", nlp_result, path)
+        console.print("[yellow]Could not load attribution cache. Running fresh.[/yellow]")
+        return None
+
+    return None  # unexpected — treat as fresh
 
 
 # ---------------------------------------------------------------------------
@@ -510,9 +714,7 @@ def _prompt_multivoice_character_voices(
         narrator_voice = _prompt_voice(default=default_voice, message="Fallback voice for NARRATOR:")
         return {"NARRATOR": narrator_voice}
 
-    console.print("[bold]Select fallback voice for NARRATOR:[/bold]")
-    narrator_default = _top_gender_matched_voice(characters, default_voice)
-    narrator_voice = _prompt_voice(default=narrator_default, message="NARRATOR fallback voice:")
+    narrator_voice = default_voice
     _check_hf_auth(narrator_voice)
 
     assignment_mode = _wizard_execute(inquirer.select(
@@ -1023,6 +1225,29 @@ def _prompt_nlp_model(provider: str, current_model: str) -> str:
     from InquirerPy import inquirer
 
     if provider == "ollama":
+        try:
+            import ollama as _ollama
+            raw_models = [
+                m.model.split(":")[0] + (":" + m.model.split(":")[1] if ":" in m.model else "")
+                for m in _ollama.list().models
+            ]
+            if raw_models:
+                choices = [{"name": m, "value": m} for m in raw_models]
+                choices.append({"name": "Enter model name manually…", "value": "__custom__"})
+                default = current_model if current_model in raw_models else raw_models[0]
+                selected = _wizard_execute(inquirer.select(
+                    message="Ollama model:",
+                    choices=choices,
+                    default=default,
+                ))
+                if selected == "__custom__":
+                    return _wizard_execute(inquirer.text(
+                        message="Ollama model name:",
+                        default=current_model,
+                    )).strip() or current_model
+                return selected
+        except Exception:
+            pass
         return _wizard_execute(inquirer.text(
             message=f"Ollama model (current: {current_model}):",
             default=current_model,
@@ -1591,6 +1816,11 @@ def _step_characters(state: dict, app_config) -> dict:
     if method in ("auto", "llm"):
         overridden = app_config.model_copy(update={"nlp_provider": current_provider, "nlp_model": current_model})
         provider, execution_mode, model = _prompt_nlp_backend(overridden, default_execution_mode=current_exec)
+    elif method in ("booknlp", "spacy") and current_provider != "ollama":
+        # LLM cleanup passes use the Ollama client; reset stale cloud provider/model.
+        provider = "ollama"
+        execution_mode = "local"
+        model = getattr(app_config, "nlp_model", "llama3.2")
 
     return set_characters_config(state, method=method, provider=provider, model=model, execution_mode=execution_mode)
 
@@ -1953,13 +2183,33 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
     """
     nlp_provider = job_kwargs.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
     nlp_model = job_kwargs.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
+    discovery_method = job_kwargs.get("job_character_discovery_method") or "auto"
+    attribution_provider = job_kwargs.get("job_attribution_provider") or nlp_provider
+    attribution_model = job_kwargs.get("job_attribution_model") or nlp_model
     series_slug = job_kwargs.get("series_slug")
     narrator_voice = job_kwargs.get("voice", "alba")
 
     # Stage 1-2: character scan
-    scan_result = _run_fast_scan(book_path, nlp_model, nlp_provider=nlp_provider, series_slug=series_slug)
+    scan_result = _run_fast_scan(
+        book_path, nlp_model,
+        nlp_provider=nlp_provider,
+        series_slug=series_slug,
+        discovery_method=discovery_method,
+    )
     if scan_result is None:
-        console.print("[yellow]NLP scan failed. Falling back to single-voice mode.[/yellow]")
+        from InquirerPy import inquirer
+        from InquirerPy.base.control import Choice
+
+        console.print("[red]Character scan failed.[/red]")
+        action = _wizard_execute(inquirer.select(
+            message="How do you want to proceed?",
+            choices=[
+                Choice("single", "Continue in single-voice mode"),
+                Choice("cancel", "Cancel — abort the job"),
+            ],
+        ))
+        if action == "cancel" or action is None:
+            raise KeyboardInterrupt("User cancelled after scan failure")
         job_kwargs = {**job_kwargs, "narration_mode": "single"}
         job_kwargs.pop("speaker_voices", None)
         return job_kwargs
@@ -1973,11 +2223,30 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
     job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
 
     # Stage 3-4: full attribution (needed for per-segment speaker labels)
-    _, cache_path = _run_full_analysis(book_path, nlp_model, nlp_provider=nlp_provider, series_slug=series_slug)
+    _, cache_path = _run_full_analysis(
+        book_path, nlp_model,
+        nlp_provider=nlp_provider,
+        series_slug=series_slug,
+        attribution_provider=attribution_provider,
+        attribution_model=attribution_model,
+        discovery_method=discovery_method,
+    )
     if cache_path:
         job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_path)}
     else:
-        console.print("[yellow]Attribution failed. Multi-voice may not work correctly.[/yellow]")
+        from InquirerPy import inquirer
+        from InquirerPy.base.control import Choice
+
+        console.print("[yellow]Quote attribution failed — per-segment voice switching will be disabled.[/yellow]")
+        action = _wizard_execute(inquirer.select(
+            message="Attribution failed. How do you want to proceed?",
+            choices=[
+                Choice("continue", "Continue (voices assigned by character, not per quote)"),
+                Choice("cancel", "Cancel"),
+            ],
+        ))
+        if action == "cancel" or action is None:
+            raise KeyboardInterrupt("User cancelled after attribution failure")
 
     return job_kwargs
 
