@@ -32,7 +32,7 @@ def _wizard_execute(prompt):
     return prompt.execute()
 
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.table import Table
 
 console = Console()
@@ -327,12 +327,13 @@ def _run_fast_scan(
     console.print(f"[cyan]Scanning characters in '{book_path.name}'…[/cyan]")
 
     with Progress(
-        SpinnerColumn(),
-        TextColumn("{task.description}"),
-        TimeElapsedColumn(),
+        TextColumn("[bold blue]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.percentage:>3.0f}%"),
+        TimeRemainingColumn(),
         console=console,
     ) as prog:
-        prog_task = prog.add_task("Scanning characters…", total=None)
+        prog_task = prog.add_task("Extracting characters…", total=100)
         try:
             result = kenkui.fast_scan(
                 str(book_path),
@@ -341,9 +342,8 @@ def _run_fast_scan(
                 series_slug=series_slug,
                 discovery_method=kenkui_method,
                 use_cache=_use_cache,
-                progress_callback=lambda pct, msg: prog.update(prog_task, description=msg or "Scanning…"),
+                progress_callback=lambda pct, msg: prog.update(prog_task, completed=pct, description=msg or "Extracting…"),
             )
-            prog.update(prog_task, description="Character scan complete")
             return result
         except Exception as exc:
             console.print(f"[red]Character scan failed: {exc}[/red]")
@@ -397,12 +397,14 @@ def _run_full_analysis(
     console.print(f"[cyan]Running NLP attribution on '{book_path.name}'…[/cyan]")
 
     with Progress(
-        SpinnerColumn(),
-        TextColumn("{task.description}"),
-        TimeElapsedColumn(),
+        TextColumn("[bold blue]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.percentage:>3.0f}%"),
+        TimeRemainingColumn(),
         console=console,
     ) as prog:
-        prog_task = prog.add_task("Running attribution…", total=None)
+        extract_task = prog.add_task("Extracting characters…", total=100)
+        attrib_task  = prog.add_task("Attributing dialogue…",  total=100)
         try:
             result = kenkui.full_analysis(
                 str(book_path),
@@ -412,9 +414,9 @@ def _run_full_analysis(
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
                 use_cache=_use_cache,
-                progress_callback=lambda pct, msg: prog.update(prog_task, description=msg or "Attributing…"),
+                extraction_progress_callback=lambda pct, msg: prog.update(extract_task, completed=pct, description=msg or "Extracting…"),
+                attribution_progress_callback=lambda pct, msg: prog.update(attrib_task, completed=pct, description=msg or "Attributing…"),
             )
-            prog.update(prog_task, description="Attribution complete")
         except Exception as exc:
             console.print(f"[red]NLP attribution failed: {exc}[/red]")
             return None, None
