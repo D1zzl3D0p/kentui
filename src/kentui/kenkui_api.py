@@ -1,0 +1,99 @@
+"""Kentui's single import boundary for the kenkui library.
+
+Every production import of the ``kenkui`` package must go through this module.
+Keep this file intentionally boring: it is the compatibility contract between
+the UI package and the reusable library core.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import kenkui as _kenkui
+
+_EXPORTS = frozenset(
+    {
+        "AppConfig",
+        "ApostropheMode",
+        "CACHE_DIR",
+        "CONFIG_DIR",
+        "ChapterFilter",
+        "ChapterPreset",
+        "ChapterSelection",
+        "FilterOperation",
+        "ProcessingConfig",
+        "PostProcessingConfig",
+        "ChapterProgress",
+        "ProviderCredentials",
+        "ProgressEvent",
+        "SeriesManifest",
+        "StageRecord",
+        "authenticate_huggingface",
+        "annotate_voice_choices",
+        "assign_simple_cast",
+        "attribute_only",
+        "audition_voice",
+        "book_hash",
+        "build_character_review_choices",
+        "build_manifest_from_predecessor",
+        "build_voice_users",
+        "cache_nlp_result",
+        "cache_roster",
+        "compiled_voices_available",
+        "download_voice",
+        "exclude_voice",
+        "fast_scan",
+        "fetch_voice",
+        "format_character_review_label",
+        "format_unresolved_conflict_warnings",
+        "full_analysis",
+        "get_cached_nlp_result",
+        "get_huggingface_status",
+        "get_voice",
+        "include_voice",
+        "is_custom_voice",
+        "list_cached_rosters",
+        "list_local_series",
+        "list_roster_candidates",
+        "list_voices",
+        "load_config",
+        "load_chapters",
+        "load_local_series",
+        "load_stage_records",
+        "load_provider_credentials",
+        "match_characters",
+        "merge_speaker_voices",
+        "nlp_attribution_cache_path",
+        "parse_book",
+        "recommend_narrator",
+        "run_job",
+        "save_config",
+        "save_local_series",
+        "save_provider_credentials",
+        "slugify",
+        "suggest_cast",
+    }
+)
+
+__all__ = sorted(_EXPORTS)
+
+
+def __getattr__(name: str) -> Any:
+    """Resolve supported kenkui exports lazily.
+
+    Lazy resolution keeps unrelated CLI commands importable when a future
+    ``kenkui`` release changes a feature-specific symbol. The affected command
+    still fails loudly with a boundary-level error.
+    """
+    if name not in _EXPORTS:
+        raise AttributeError(f"kentui.kenkui_api does not expose {name!r}")
+    try:
+        value = getattr(_kenkui, name)
+    except AttributeError as exc:
+        raise AttributeError(
+            f"kentui requires kenkui.{name}, but the installed kenkui package "
+            "does not expose it. Update kentui's adapter or pin a compatible "
+            "kenkui version."
+        ) from exc
+    globals()[name] = value
+    return value

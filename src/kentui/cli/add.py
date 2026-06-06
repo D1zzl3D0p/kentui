@@ -17,9 +17,16 @@ Headless  book given AND -c given:
 
 from __future__ import annotations
 
-import sys
+from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Literal
 
+from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
+from rich.table import Table
+
+from .progress import KentuiEtaColumn, KentuiEtaEstimator, progress_percent, update_task_from_event
 
 
 # ---------------------------------------------------------------------------
@@ -30,10 +37,6 @@ from pathlib import Path
 def _wizard_execute(prompt):
     """Execute an InquirerPy prompt and return its value."""
     return prompt.execute()
-
-from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
-from rich.table import Table
 
 console = Console()
 
@@ -89,7 +92,7 @@ class _RangeValidator:
 
 def _load_config(args):
     """Load AppConfig from args, applying any CLI flag overrides."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     config_name = getattr(args, "config", None)
     cfg = kenkui.load_config(config_name)
@@ -100,8 +103,7 @@ def _load_config(args):
 
     apostrophe_mode = getattr(args, "apostrophe_mode", None)
     if apostrophe_mode is not None:
-        from kenkui.utils import ApostropheMode
-        cfg = cfg.model_copy(update={"apostrophe_mode": ApostropheMode(apostrophe_mode)})
+        cfg = cfg.model_copy(update={"apostrophe_mode": kenkui.ApostropheMode(apostrophe_mode)})
 
     return cfg
 
@@ -113,28 +115,31 @@ def _load_config(args):
 
 def _build_voice_choices() -> list[dict]:
     """Return InquirerPy-compatible choice list for voice selection (local registry)."""
-    from kenkui.voice_registry import get_registry
+    from .. import kenkui_api as kenkui
 
     choices: list[dict] = []
-    registry = get_registry()
+    voices = kenkui.list_voices()
 
-    compiled = registry.filter(source="compiled")
+    def _by_source(source: str):
+        return [v for v in voices if v.source == source]
+
+    compiled = _by_source("compiled")
     if compiled:
         choices.append({"name": "── Compiled voices ──────────────────────", "value": "__sep__", "disabled": True})
         for v in compiled:
-            choices.append({"name": v.display_label, "value": v.name})
+            choices.append({"name": getattr(v, "display_label", v.name), "value": v.name})
 
-    builtins = registry.filter(source="builtin")
+    builtins = _by_source("builtin")
     if builtins:
         choices.append({"name": "── Built-in voices ──────────────────────", "value": "__sep__", "disabled": True})
         for v in builtins:
-            choices.append({"name": v.display_label, "value": v.name})
+            choices.append({"name": getattr(v, "display_label", v.name), "value": v.name})
 
-    uncompiled = registry.filter(source="uncompiled")
+    uncompiled = _by_source("uncompiled")
     if uncompiled:
         choices.append({"name": "── Custom voices ────────────────────────", "value": "__sep__", "disabled": True})
         for v in uncompiled:
-            choices.append({"name": v.display_label, "value": v.name})
+            choices.append({"name": getattr(v, "display_label", v.name), "value": v.name})
 
     choices.append({"name": "Custom path or hf:// URL…", "value": "__custom__"})
     return choices
@@ -162,20 +167,17 @@ def _prompt_voice(default: str = "alba", message: str = "Select voice:") -> str:
 
 def _check_hf_auth(voice: str) -> None:
     """If the voice requires HuggingFace auth, prompt for token if needed."""
-    from kenkui.huggingface_auth import is_custom_voice
     from InquirerPy import inquirer
+    from .. import kenkui_api as kenkui
 
-    if not is_custom_voice(voice):
+    if not kenkui.is_custom_voice(voice):
         return
 
     HF_TOKEN_URL = "https://huggingface.co/settings/tokens"
 
     try:
-        from kenkui.services.auth_service import get_hf_status
-        import kenkui
-
-        status = get_hf_status()
-        if status.get("authenticated"):
+        status = kenkui.get_huggingface_status()
+        if status.authenticated:
             return
 
         console.print()
@@ -208,7 +210,9 @@ def _check_hf_auth(voice: str) -> None:
 def _prompt_chapter_preset_and_selection(book_path: Path) -> dict:
     """Return a ChapterSelection.to_dict() based on user input (local ebook reader)."""
     from InquirerPy import inquirer
-    from kenkui.models import ChapterPreset, ChapterSelection
+    from .. import kenkui_api as kenkui
+    ChapterPreset = kenkui.ChapterPreset
+    ChapterSelection = kenkui.ChapterSelection
 
     preset_choices = [
         {"name": "Content Only  (body chapters, skip front/back matter)", "value": "content-only"},
@@ -228,13 +232,14 @@ def _prompt_chapter_preset_and_selection(book_path: Path) -> dict:
     except ValueError:
         preset_enum = ChapterPreset.CONTENT_ONLY
 
-    from kenkui.chapter_filter import ChapterFilter
-    from kenkui.readers import get_reader
+    from .. import kenkui_api as kenkui
+    ChapterFilter = kenkui.ChapterFilter
 
     console.print("Loading chapters…", end=" ")
     try:
-        reader = get_reader(book_path, verbose=False)
-        chapters = reader.get_chapters()
+        parsed = kenkui.parse_book(book_path)
+        raw_chapters = parsed.get("chapters") if isinstance(parsed, dict) else getattr(parsed, "chapters", [])
+        chapters = [SimpleNamespace(**ch) if isinstance(ch, dict) else ch for ch in raw_chapters]
         console.print(f"[green]{len(chapters)} found[/green]")
     except Exception as exc:
         console.print(f"[red]Failed to load chapters: {exc}[/red]")
@@ -280,6 +285,19 @@ _WIZARD_TO_KENKUI_METHOD: dict[str, str] = {
 }
 
 
+@dataclass(frozen=True)
+class CacheRestoreDecision:
+    """Upfront NLP cache decision for the multi-voice workflow."""
+
+    kind: Literal["none", "fresh", "roster", "attribution"]
+    result: object | None = None
+    cache_path: Path | None = None
+
+    @property
+    def disables_later_cache_reads(self) -> bool:
+        return self.kind in {"fresh", "roster", "attribution"}
+
+
 def _run_fast_scan(
     book_path: Path,
     nlp_model: str,
@@ -295,8 +313,8 @@ def _run_fast_scan(
     Pass use_cache=False to skip the internal cache-restore prompt entirely
     (e.g. when the caller already handled cache restoration via an upfront picker).
     """
-    import kenkui
-    from kenkui.nlp import list_cached_rosters
+    from .. import kenkui_api as kenkui
+    list_cached_rosters = kenkui.list_cached_rosters
 
     _use_cache = use_cache  # local mutable alias
     if _use_cache:
@@ -342,7 +360,17 @@ def _run_fast_scan(
                 series_slug=series_slug,
                 discovery_method=kenkui_method,
                 use_cache=_use_cache,
-                progress_callback=lambda pct, msg: prog.update(prog_task, completed=pct, description=msg or "Extracting…"),
+                progress_callback=lambda pct, msg: prog.update(
+                    prog_task,
+                    completed=pct,
+                    description=(msg or "Extracting…")[:80],
+                ),
+                progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    prog_task,
+                    event,
+                    fallback="Extracting characters…",
+                ),
             )
             return result
         except Exception as exc:
@@ -367,8 +395,10 @@ def _run_full_analysis(
     prompt entirely (e.g. when the caller already handled cache restoration).
     """
     import datetime
-    import kenkui
-    from kenkui.nlp import attribution_cache_path, cache_result, get_cached_result
+    from .. import kenkui_api as kenkui
+    attribution_cache_path = kenkui.nlp_attribution_cache_path
+    cache_result = kenkui.cache_nlp_result
+    get_cached_result = kenkui.get_cached_nlp_result
 
     cache_provider = attribution_provider or nlp_provider
     _use_cache = use_cache
@@ -409,13 +439,34 @@ def _run_full_analysis(
             result = kenkui.full_analysis(
                 str(book_path),
                 nlp_model=nlp_model,
+                nlp_provider=nlp_provider,
                 series_slug=series_slug,
                 discovery_method=kenkui_method,
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
                 use_cache=_use_cache,
-                extraction_progress_callback=lambda pct, msg: prog.update(extract_task, completed=pct, description=msg or "Extracting…"),
-                attribution_progress_callback=lambda pct, msg: prog.update(attrib_task, completed=pct, description=msg or "Attributing…"),
+                extraction_progress_callback=lambda pct, msg: prog.update(
+                    extract_task,
+                    completed=pct,
+                    description=(msg or "Extracting…")[:80],
+                ),
+                attribution_progress_callback=lambda pct, msg: prog.update(
+                    attrib_task,
+                    completed=pct,
+                    description=(msg or "Attributing…")[:80],
+                ),
+                extraction_progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    extract_task,
+                    event,
+                    fallback="Extracting characters…",
+                ),
+                attribution_progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    attrib_task,
+                    event,
+                    fallback="Attributing dialogue…",
+                ),
             )
         except Exception as exc:
             console.print(f"[red]NLP attribution failed: {exc}[/red]")
@@ -427,6 +478,85 @@ def _run_full_analysis(
     except Exception as exc:
         console.print(f"[yellow]Could not cache NLP result: {exc}[/yellow]")
         return result, None
+
+
+def _run_attribution_only(
+    book_path: Path,
+    roster,
+    job_kwargs: dict,
+    nlp_model: str,
+    nlp_provider: str | None = None,
+    attribution_provider: str | None = None,
+    attribution_model: str | None = None,
+) -> "tuple[object | None, Path | None]":
+    """Run quote attribution using a previously discovered roster."""
+    import time
+
+    from .job_config import chapter_filters_from_selection
+    from .. import kenkui_api as kenkui
+
+    chapter_filters, _included_indices = chapter_filters_from_selection(
+        job_kwargs.get("chapter_selection") or {}
+    )
+    cache_provider = attribution_provider or nlp_provider
+    provider_label = cache_provider or "default"
+    model_label = attribution_model or nlp_model or "default"
+
+    console.print(f"[cyan]Attributing dialogue with {provider_label}/{model_label}…[/cyan]")
+
+    with Progress(
+        TextColumn("[bold blue]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.percentage:>3.0f}%"),
+        TimeRemainingColumn(),
+        console=console,
+    ) as prog:
+        attrib_task = prog.add_task("Attributing dialogue…", total=100)
+        try:
+            chapters = kenkui.load_chapters(book_path, chapter_filters=chapter_filters)
+            started = time.monotonic()
+            result = kenkui.attribute_only(
+                roster=roster,
+                chapters=chapters,
+                ebook_path=book_path,
+                nlp_model=nlp_model,
+                nlp_provider=nlp_provider,
+                attribution_provider=attribution_provider,
+                attribution_model=attribution_model,
+                progress_callback=lambda pct, msg: prog.update(
+                    attrib_task,
+                    completed=pct,
+                    description=(msg or "Attributing…")[:80],
+                ),
+                progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    attrib_task,
+                    event,
+                    fallback="Attributing dialogue…",
+                ),
+            )
+            elapsed = time.monotonic() - started
+        except Exception as exc:
+            console.print(f"[red]NLP attribution failed: {exc}[/red]")
+            return None, None
+
+    attributed_quotes = sum(
+        1
+        for chapter in getattr(result, "chapters", [])
+        for segment in (getattr(chapter, "segments", None) or [])
+        if getattr(segment, "speaker", "") not in {"", "NARRATOR", "Unknown"}
+        and not getattr(segment, "is_scene_break", False)
+    )
+    chapter_count = len(getattr(result, "chapters", []) or [])
+    console.print(
+        "[dim]Attribution "
+        f"{provider_label}/{model_label}: {elapsed:.1f}s, "
+        f"{chapter_count} chapters, {attributed_quotes} attributed quote segments.[/dim]"
+    )
+    if chapter_count and attributed_quotes == 0:
+        console.print("[yellow]Warning: attribution returned zero quote assignments.[/yellow]")
+
+    return result, kenkui.nlp_attribution_cache_path(book_path, cache_provider)
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +572,10 @@ def _find_all_caches(book_path: Path) -> list:
     mtime_str)`` (newest first).  Returns an empty list when the nlp_cache dir
     does not exist or contains no matching files.
     """
-    from kenkui.nlp import list_cached_rosters, attribution_cache_path, book_hash
+    from .. import kenkui_api as kenkui
+    list_cached_rosters = kenkui.list_cached_rosters
+    attribution_cache_path = kenkui.nlp_attribution_cache_path
+    book_hash = kenkui.book_hash
 
     # -- Roster entries -------------------------------------------------------
     roster_entries: list = []
@@ -460,8 +593,8 @@ def _find_all_caches(book_path: Path) -> list:
     attribution_raw: list = []
     for f in cache_dir.glob(f"{h}*.json"):
         stem = f.stem
-        # Exclude roster and chunk files
-        if "-roster" in stem or "-chunk-" in stem:
+        # Exclude roster, chunk, and extraction step files
+        if "-roster" in stem or "-chunk-" in stem or "-extraction-" in stem:
             continue
         # Infer provider from filename stem: "{hash}" → ollama, "{hash}-{provider}" → provider
         suffix = stem[len(h):]  # everything after the hash
@@ -484,21 +617,23 @@ def _find_all_caches(book_path: Path) -> list:
     return roster_entries + attribution_entries
 
 
-def _prompt_restore_from_cache(book_path: Path) -> "tuple | None":
+def _prompt_restore_from_cache(book_path: Path) -> CacheRestoreDecision:
     """Show an InquirerPy picker to restore NLP data from cache or run fresh.
 
     Returns one of:
-    - ``("roster", fast_scan_result, None)`` when a roster cache is chosen
-    - ``("attribution", nlp_result, path)`` when an attribution cache is chosen
-    - ``None`` when the user picks "Run fresh" or no caches exist
+    - ``CacheRestoreDecision("roster", fast_scan_result)`` when a roster cache is chosen
+    - ``CacheRestoreDecision("attribution", nlp_result, path)`` when an attribution cache is chosen
+    - ``CacheRestoreDecision("fresh")`` when the user picks "Run fresh"
+    - ``CacheRestoreDecision("none")`` when no caches exist
     """
     entries = _find_all_caches(book_path)
     if not entries:
-        return None
+        return CacheRestoreDecision("none")
 
     from InquirerPy import inquirer
     from InquirerPy.separator import Separator
-    from kenkui.nlp import get_cached_result
+    from .. import kenkui_api as kenkui
+    get_cached_result = kenkui.get_cached_nlp_result
 
     roster_entries = [e for e in entries if e[0] == "roster"]
     attribution_entries = [e for e in entries if e[0] == "attribution"]
@@ -529,7 +664,7 @@ def _prompt_restore_from_cache(book_path: Path) -> "tuple | None":
     )
 
     if selected is None:
-        return None
+        return CacheRestoreDecision("fresh")
 
     kind = selected[0]
 
@@ -537,10 +672,10 @@ def _prompt_restore_from_cache(book_path: Path) -> "tuple | None":
         _, meta = selected
         try:
             fast_scan_result = meta.load()
-            return ("roster", fast_scan_result, None)
+            return CacheRestoreDecision("roster", fast_scan_result)
         except Exception as exc:
             console.print(f"[yellow]Could not load roster cache ({exc}). Running fresh.[/yellow]")
-            return None
+            return CacheRestoreDecision("fresh")
 
     if kind == "attribution":
         _, path, provider, mtime_str = selected
@@ -549,11 +684,11 @@ def _prompt_restore_from_cache(book_path: Path) -> "tuple | None":
         except Exception:
             nlp_result = None
         if nlp_result is not None:
-            return ("attribution", nlp_result, path)
+            return CacheRestoreDecision("attribution", nlp_result, path)
         console.print("[yellow]Could not load attribution cache. Running fresh.[/yellow]")
-        return None
+        return CacheRestoreDecision("fresh")
 
-    return None  # unexpected — treat as fresh
+    return CacheRestoreDecision("fresh")  # unexpected — treat as fresh
 
 
 # ---------------------------------------------------------------------------
@@ -563,8 +698,8 @@ def _prompt_restore_from_cache(book_path: Path) -> "tuple | None":
 
 def _top_gender_matched_voice(characters, default_voice: str) -> str:
     """Return a voice that matches the gender dominant in the top roles."""
-    from kenkui.services.voice_service import top_gender_matched_voice as _recommend_local
-    return _recommend_local(characters, excluded=[], default_voice=default_voice)
+    from .. import kenkui_api as kenkui
+    return kenkui.recommend_narrator(characters, excluded=[], default_voice=default_voice)
 
 
 def _auto_assign_voices(
@@ -573,7 +708,8 @@ def _auto_assign_voices(
     excluded_voices: "list[str] | None" = None,
 ) -> "tuple[dict[str, str], list[tuple[str, str]]]":
     """Auto-assign voices using local suggest_cast. Returns (speaker_voices, unresolved_conflicts)."""
-    from kenkui.services.voice_service import suggest_cast
+    from .. import kenkui_api as kenkui
+    suggest_cast = kenkui.suggest_cast
 
     try:
         local_result = suggest_cast(
@@ -598,7 +734,8 @@ def _make_character_review_label(
     series_name: "str | None" = None,
 ) -> str:
     """Build a display label for the character review list."""
-    from kenkui.services.voice_service import format_character_review_label
+    from .. import kenkui_api as kenkui
+    format_character_review_label = kenkui.format_character_review_label
     return format_character_review_label(ch, voice, pinned=pinned, series_name=series_name)
 
 
@@ -612,13 +749,13 @@ def _prompt_character_voice_review(
 ) -> dict[str, str]:
     """Show a reference table, then review each character via an InquirerPy list."""
     from InquirerPy import inquirer
-    from kenkui.services.voice_service import (
-        annotate_voice_choices,
-        build_character_review_choices,
-        format_character_review_label,
-        build_voice_users,
-        format_unresolved_conflict_warnings,
-    )
+    from .. import kenkui_api as kenkui
+
+    annotate_voice_choices = kenkui.annotate_voice_choices
+    build_character_review_choices = kenkui.build_character_review_choices
+    format_character_review_label = kenkui.format_character_review_label
+    build_voice_users = kenkui.build_voice_users
+    format_unresolved_conflict_warnings = kenkui.format_unresolved_conflict_warnings
 
     _pinned = pinned or set()
     for warning in format_unresolved_conflict_warnings(unresolved_conflicts, _pinned):
@@ -699,6 +836,22 @@ def _prompt_character_voice_review(
     return speaker_voices
 
 
+def _print_voice_assignment_summary(speaker_voices: dict[str, str], characters) -> None:
+    """Print a compact assignment summary before attribution starts."""
+    rows = []
+    for ch in characters:
+        character_id = getattr(ch, "character_id", "")
+        if not character_id:
+            continue
+        name = getattr(ch, "display_name", None) or character_id
+        rows.append(f"{name} → {speaker_voices.get(character_id, speaker_voices.get(name, ''))}")
+    if not rows:
+        return
+    shown = rows[:8]
+    suffix = f" (+{len(rows) - len(shown)} more)" if len(rows) > len(shown) else ""
+    console.print(f"[dim]Voice assignments: {', '.join(shown)}{suffix}[/dim]")
+
+
 def _prompt_multivoice_character_voices(
     scan_result,
     default_voice: str,
@@ -706,13 +859,22 @@ def _prompt_multivoice_character_voices(
     pinned: "set[str] | None" = None,
     series_name: "str | None" = None,
     excluded_voices: "list[str] | None" = None,
+    mode: "str | None" = None,
+    simple_male_voice: "str | None" = None,
+    simple_female_voice: "str | None" = None,
 ) -> dict[str, str]:
     """Run the full multi-voice character assignment flow.
+
+    If *mode* is provided (collected upfront in the wizard), the
+    Simple/Advanced prompt is skipped. For simple mode, if both
+    *simple_male_voice* and *simple_female_voice* are provided the
+    per-gender voice prompts are also skipped.
 
     Returns a dict mapping character_id (including "NARRATOR") to voice name.
     """
     from InquirerPy import inquirer
-    from kenkui.services.voice_service import merge_speaker_voices
+    from .. import kenkui_api as kenkui
+    merge_speaker_voices = kenkui.merge_speaker_voices
 
     characters = scan_result.characters
     if not characters:
@@ -725,21 +887,32 @@ def _prompt_multivoice_character_voices(
     narrator_voice = default_voice
     _check_hf_auth(narrator_voice)
 
-    assignment_mode = _wizard_execute(inquirer.select(
-        message="Character voice assignment mode:",
-        choices=[
-            {
-                "name": "Simple   — all males → one voice, all females → another",
-                "value": "simple",
-            },
-            {
-                "name": "Advanced — individual voice per character",
-                "value": "advanced",
-            },
-        ],
-    ))
+    # Determine assignment mode — use pre-collected value if available.
+    if mode is None:
+        mode = _wizard_execute(inquirer.select(
+            message="Character voice assignment mode:",
+            choices=[
+                {
+                    "name": "Simple   — all males → one voice, all females → another",
+                    "value": "simple",
+                },
+                {
+                    "name": "Advanced — individual voice per character",
+                    "value": "advanced",
+                },
+            ],
+        ))
 
-    if assignment_mode == "simple":
+    if mode == "simple":
+        if simple_male_voice and simple_female_voice:
+            from .. import kenkui_api as kenkui
+            assign_simple_cast = kenkui.assign_simple_cast
+            return assign_simple_cast(
+                roster=characters,
+                narrator_voice=narrator_voice,
+                male_voice=simple_male_voice,
+                female_voice=simple_female_voice,
+            )
         return _prompt_simple_voice_assignment(characters, narrator_voice)
 
     speaker_voices, unresolved_conflicts = _auto_assign_voices(
@@ -747,14 +920,7 @@ def _prompt_multivoice_character_voices(
     )
 
     speaker_voices = merge_speaker_voices(speaker_voices, inherited_voices)
-
-    speaker_voices = _prompt_character_voice_review(
-        speaker_voices, characters, narrator_voice,
-        pinned=pinned or set(),
-        series_name=series_name,
-        unresolved_conflicts=unresolved_conflicts,
-    )
-
+    _print_voice_assignment_summary(speaker_voices, characters)
     return speaker_voices
 
 
@@ -768,16 +934,15 @@ def _run_series_setup(
 
     Returns (manifest, inherited_voices, pinned).
     """
-    from kenkui.series import (
-        SeriesCharacter,
-        SeriesManifest,
-        build_manifest_from_predecessor,
-        list_roster_candidates,
-        load_series,
-        match_characters,
-        save_series,
-        slugify,
-    )
+    from .. import kenkui_api as kenkui
+
+    SeriesManifest = kenkui.SeriesManifest
+    build_manifest_from_predecessor = kenkui.build_manifest_from_predecessor
+    list_roster_candidates = kenkui.list_roster_candidates
+    load_series = kenkui.load_local_series
+    match_characters = kenkui.match_characters
+    save_series = kenkui.save_local_series
+    slugify = kenkui.slugify
 
     if mode != "multi":
         return None, {}, set()
@@ -793,8 +958,7 @@ def _run_series_setup(
         if not wants_series:
             return None, {}, set()
 
-        from kenkui.series import list_series as _local_list_series
-        series_choices = [{"name": s.name, "value": s.slug} for s in _local_list_series()]
+        series_choices = [{"name": s.name, "value": s.slug} for s in kenkui.list_local_series()]
         series_choices.append({"name": "[ + New series ]", "value": "__new__"})
 
         chosen_slug = _wizard_execute(inquirer.select(
@@ -887,16 +1051,34 @@ def _check_multivoice_requirements(app_config=None) -> bool:
     nlp_provider = getattr(app_config, "nlp_provider", "ollama") if app_config else "ollama"
 
     if nlp_provider != "ollama":
-        from kenkui.config import load_provider_credentials
-        creds = load_provider_credentials()
+        import os
+
+        from .. import kenkui_api as kenkui
+        creds = kenkui.load_provider_credentials()
         provider_cred = creds.get(nlp_provider)
-        cred_ok = bool(provider_cred and provider_cred.api_key)
+        env_var = {
+            "anthropic": "ANTHROPIC_API_KEY",
+            "google": "GEMINI_API_KEY",
+            "openai": "OPENAI_API_KEY",
+            "openrouter": "OPENROUTER_API_KEY",
+        }.get(nlp_provider)
+        override_var = {
+            "anthropic": "KENKUI_ANTHROPIC_API_KEY",
+            "google": "KENKUI_GOOGLE_API_KEY",
+            "openai": "KENKUI_OPENAI_API_KEY",
+            "openrouter": "KENKUI_OPENROUTER_API_KEY",
+        }.get(nlp_provider)
+        cred_ok = bool(
+            (provider_cred and provider_cred.api_key)
+            or (env_var and os.environ.get(env_var))
+            or (override_var and os.environ.get(override_var))
+        )
 
         checks: list[tuple[str, bool, str]] = [
             (
-                f"{nlp_provider} API key",
+                f"{nlp_provider} runnable API key",
                 cred_ok,
-                "Run: kentui configure-provider" if not cred_ok else "",
+                "Run: kentui config" if not cred_ok else "",
             ),
         ]
         tbl = Table(title=f"Multi-Voice Requirements ({nlp_provider})", show_header=True, header_style="bold")
@@ -913,7 +1095,7 @@ def _check_multivoice_requirements(app_config=None) -> bool:
             return True
 
         proceed = _wizard_execute(inquirer.confirm(
-            message="Continue anyway? (will fail at runtime without a valid API key)",
+            message="Continue anyway? (will fail at runtime if the provider cannot authenticate)",
             default=False,
         ))
         return proceed
@@ -975,31 +1157,37 @@ def _check_multivoice_requirements(app_config=None) -> bool:
 
 def _prompt_simple_voice_assignment(characters, narrator_voice: str) -> dict[str, str]:
     """Simple mode: all males → one voice, all females → another."""
-    from kenkui.voice_registry import get_registry
-    from kenkui.services.voice_service import assign_simple_cast
+    from .. import kenkui_api as kenkui
 
-    registry = get_registry()
-    male_voices = [v.name for v in registry.filter(gender="Male")]
-    female_voices = [v.name for v in registry.filter(gender="Female")]
-
-    male_pool = [v for v in male_voices if v != narrator_voice] or male_voices
-    female_pool = [v for v in female_voices if v != narrator_voice] or female_voices
-
-    male_voice = _prompt_voice(
-        default=male_pool[0] if male_pool else "alba",
-        message="Voice for all male characters:",
-    )
-    female_voice = _prompt_voice(
-        default=female_pool[0] if female_pool else "alba",
-        message="Voice for all female characters:",
-    )
-
-    return assign_simple_cast(
+    male_voice, female_voice = _prompt_simple_voice_pair(narrator_voice)
+    return kenkui.assign_simple_cast(
         roster=characters,
         narrator_voice=narrator_voice,
         male_voice=male_voice,
         female_voice=female_voice,
     )
+
+
+def _prompt_simple_voice_pair(narrator_voice: str, defaults: dict | None = None) -> tuple[str, str]:
+    """Prompt for the two simple-mode character voices before roster discovery."""
+    from .. import kenkui_api as kenkui
+
+    male_voices = [v.name for v in kenkui.list_voices(gender="Male")]
+    female_voices = [v.name for v in kenkui.list_voices(gender="Female")]
+
+    male_pool = [v for v in male_voices if v != narrator_voice] or male_voices
+    female_pool = [v for v in female_voices if v != narrator_voice] or female_voices
+
+    male_voice = _prompt_voice(
+        default=(defaults or {}).get("simple_male_voice") or (male_pool[0] if male_pool else "alba"),
+        message="Voice for all male characters:",
+    )
+    female_voice = _prompt_voice(
+        default=(defaults or {}).get("simple_female_voice") or (female_pool[0] if female_pool else "alba"),
+        message="Voice for all female characters:",
+    )
+
+    return male_voice, female_voice
 
 
 def _prompt_chapter_voices(chapters, default_voice: str) -> dict[str, str]:
@@ -1126,7 +1314,8 @@ def _prompt_quality_overrides(app_config) -> dict:
         default=apostrophe_default_val,
     ))
     if apostrophe != apostrophe_default_val:
-        from kenkui.utils import ApostropheMode
+        from .. import kenkui_api as kenkui
+        ApostropheMode = kenkui.ApostropheMode
         overrides["job_apostrophe_mode"] = ApostropheMode(apostrophe)
 
     return overrides
@@ -1139,7 +1328,7 @@ def _prompt_quality_overrides(app_config) -> dict:
 
 def _init_state_from_profile(book_path, app_config, profile: dict) -> dict:
     """Build initial wizard state from last profile, falling back to app_config defaults."""
-    from kenkui.services.confirmation_service import init_confirmation_state
+    from .state import init_confirmation_state
     _VALID_EXEC = {"local", "modal"}
     profile = {
         **profile,
@@ -1151,14 +1340,14 @@ def _init_state_from_profile(book_path, app_config, profile: dict) -> dict:
 
 def _state_to_profile(state: dict) -> dict:
     """Extract saveable profile keys from wizard state."""
-    from kenkui.services.confirmation_service import confirmation_state_to_profile
+    from .state import confirmation_state_to_profile
     return confirmation_state_to_profile(state)
 
 
 def _submenu_chapters(state: dict, app_config) -> dict:
     """Chapter selection submenu. Returns updated state."""
     from InquirerPy import inquirer
-    from kenkui.services.workflow_service import reset_chapter_selection
+    from .state import reset_chapter_selection
 
     action = _wizard_execute(inquirer.select(
         message="Chapters",
@@ -1197,26 +1386,6 @@ def _edit_narrator_voice(state: dict, app_config) -> dict:
     return new_state
 
 
-_CLOUD_PROVIDER_MODELS: dict[str, list[str]] = {
-    "anthropic": [
-        "claude-haiku-4-5-20251001",
-        "claude-sonnet-4-6",
-        "claude-opus-4-6",
-    ],
-    "openai": [
-        "gpt-4o-mini",
-        "gpt-4o",
-        "gpt-4.1-mini",
-        "gpt-4.1",
-    ],
-    "google": [
-        "gemini/gemini-2.0-flash",
-        "gemini/gemini-2.5-flash-preview-04-17",
-        "gemini/gemini-2.5-pro-preview-03-25",
-    ],
-}
-
-
 def _backend_default(provider: str, execution_mode: str) -> str:
     """Return compound backend key, e.g. 'ollama:local'."""
     return f"{provider}:{execution_mode}"
@@ -1231,6 +1400,8 @@ def _parse_backend(value: str) -> tuple[str, str]:
 def _prompt_nlp_model(provider: str, current_model: str) -> str:
     """Prompt the user to pick or enter an NLP model for *provider*."""
     from InquirerPy import inquirer
+    from .. import kenkui_api as kenkui
+    from .model_discovery import model_choices
 
     if provider == "ollama":
         try:
@@ -1261,10 +1432,12 @@ def _prompt_nlp_model(provider: str, current_model: str) -> str:
             default=current_model,
         )).strip() or current_model
 
-    known = _CLOUD_PROVIDER_MODELS.get(provider, [])
-    choices = [{"name": m, "value": m} for m in known]
+    creds = kenkui.load_provider_credentials()
+    api_key = creds.get(provider).api_key if provider in creds else ""
+    choices = model_choices(provider, api_key)
     choices.append({"name": "Custom model ID…", "value": "__custom__"})
 
+    known = [choice["value"] for choice in choices]
     default_choice = current_model if current_model in known else (known[0] if known else current_model)
     selected = _wizard_execute(inquirer.select(
         message=f"Model for {provider}:",
@@ -1284,18 +1457,19 @@ def _prompt_nlp_model(provider: str, current_model: str) -> str:
 def _prompt_nlp_provider(app_config) -> tuple[str, str]:
     """Let the user pick an NLP provider and model. Returns (provider_name, model_name)."""
     from InquirerPy import inquirer
-    from kenkui.config import load_provider_credentials
+    from .. import kenkui_api as kenkui
+    from .model_discovery import default_model_for_provider
 
     default_provider = getattr(app_config, "nlp_provider", "ollama")
     default_model = getattr(app_config, "nlp_model", "llama3.2")
 
-    creds = load_provider_credentials()
+    creds = kenkui.load_provider_credentials()
     provider_choices = [{"name": "Ollama (local)", "value": "ollama"}]
     model_defaults: dict[str, str] = {"ollama": default_model}
     for provider, c in creds.items():
         if c.api_key:
             provider_choices.append({"name": provider, "value": provider})
-            model_defaults[provider] = c.default_model or (_CLOUD_PROVIDER_MODELS.get(provider) or [provider])[0]
+            model_defaults[provider] = c.default_model or default_model_for_provider(provider)
 
     if len(provider_choices) == 1:
         chosen_provider = provider_choices[0]["value"]
@@ -1316,20 +1490,19 @@ def _prompt_nlp_backend(app_config, default_execution_mode: str = "local") -> tu
     """Prompt for NLP backend in one step. Returns (provider, execution_mode, model)."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice, Separator
-    from kenkui.config import load_provider_credentials
+    from .. import kenkui_api as kenkui
+    from .model_discovery import default_model_for_provider, provider_display_name
 
     default_provider = getattr(app_config, "nlp_provider", "ollama")
     default_model = getattr(app_config, "nlp_model", "llama3.2")
 
-    creds = load_provider_credentials()
+    creds = kenkui.load_provider_credentials()
     model_defaults: dict[str, str] = {"ollama": default_model}
     cloud_choices: list = []
     for provider, c in creds.items():
         if c.api_key:
-            cloud_choices.append(Choice(f"{provider}:local", f"  {provider.capitalize()}"))
-            model_defaults[provider] = (
-                c.default_model or (_CLOUD_PROVIDER_MODELS.get(provider) or [provider])[0]
-            )
+            cloud_choices.append(Choice(f"{provider}:local", f"  {provider_display_name(provider)}"))
+            model_defaults[provider] = c.default_model or default_model_for_provider(provider)
 
     choices: list = [
         Choice("ollama:local", "  Ollama — this machine  (local · free)"),
@@ -1363,7 +1536,7 @@ def _setup_multi_voice(state: dict, app_config) -> dict:
     the wizard) in cmd_add. This function only collects NLP provider/model,
     narrator fallback voice, and optional series slug.
     """
-    from kenkui.services.workflow_service import apply_multi_voice_setup
+    from .state import apply_multi_voice_setup
 
     provider, nlp_model = _prompt_nlp_provider(app_config)
     scan_config = app_config.model_copy(update={"nlp_provider": provider, "nlp_model": nlp_model})
@@ -1395,7 +1568,7 @@ def _prompt_series_slug() -> "tuple[object | None, str | None]":
     Returns (manifest_or_None, slug_or_None).
     """
     from InquirerPy import inquirer
-    from kenkui.series import SeriesManifest, slugify, list_series as _local_list_series
+    from .. import kenkui_api as kenkui
 
     console.print()
     wants_series = _wizard_execute(inquirer.confirm(
@@ -1405,7 +1578,7 @@ def _prompt_series_slug() -> "tuple[object | None, str | None]":
     if not wants_series:
         return None, None
 
-    series_choices = [{"name": s.name, "value": s.slug} for s in _local_list_series()]
+    series_choices = [{"name": s.name, "value": s.slug} for s in kenkui.list_local_series()]
     series_choices.append({"name": "[ + New series ]", "value": "__new__"})
 
     chosen_slug = _wizard_execute(inquirer.select(
@@ -1417,8 +1590,8 @@ def _prompt_series_slug() -> "tuple[object | None, str | None]":
         series_name = _wizard_execute(inquirer.text(message="Series name:")).strip()
         if not series_name:
             return None, None
-        slug = slugify(series_name)
-        manifest = SeriesManifest(name=series_name, slug=slug, updated_at="", characters=[])
+        slug = kenkui.slugify(series_name)
+        manifest = kenkui.SeriesManifest(name=series_name, slug=slug, updated_at="", characters=[])
         return manifest, slug
 
     return None, chosen_slug
@@ -1461,9 +1634,9 @@ def _edit_series(state: dict) -> dict:
 
 def _setup_chapter_voice(state: dict) -> dict:
     """Run chapter-voice assignment flow. Returns updated state."""
-    import kenkui
-    from kenkui.services.setup_service import build_chapter_prompt_items
-    from kenkui.services.workflow_service import apply_chapter_voice_setup
+    from types import SimpleNamespace
+    from .. import kenkui_api as kenkui
+    from .state import apply_chapter_voice_setup
 
     book_path = state["_book_path"]
     voice = state.get("voice", "alba")
@@ -1474,7 +1647,8 @@ def _setup_chapter_voice(state: dict) -> dict:
         console.print(f"[red]Could not load chapter list: {exc}[/red]")
         return state
 
-    chapters = build_chapter_prompt_items(parsed)
+    raw_chapters = parsed.get("chapters") if isinstance(parsed, dict) else getattr(parsed, "chapters", [])
+    chapters = [SimpleNamespace(**chapter) if isinstance(chapter, dict) else chapter for chapter in raw_chapters]
     if not chapters:
         console.print("[yellow]No chapters found.[/yellow]")
         return state
@@ -1486,7 +1660,7 @@ def _setup_chapter_voice(state: dict) -> dict:
 def _submenu_tts_quality(state: dict, app_config) -> dict:
     """pocket-tts quality overrides: temp, LSD steps, EOS threshold, noise clamp, frames after EOS."""
     from InquirerPy import inquirer
-    from kenkui.services.workflow_service import reset_quality_overrides
+    from .state import reset_quality_overrides
 
     action = _wizard_execute(inquirer.select(
         message="pocket-tts Quality",
@@ -1686,7 +1860,8 @@ def _submenu_text_preprocessing(state: dict, app_config) -> dict:
         default=overrides.get("job_apostrophe_mode"),
     ))
     if apostrophe_mode is not None:
-        from kenkui.utils import ApostropheMode
+        from .. import kenkui_api as kenkui
+        ApostropheMode = kenkui.ApostropheMode
         overrides["job_apostrophe_mode"] = ApostropheMode(apostrophe_mode)
     elif "job_apostrophe_mode" in overrides:
         del overrides["job_apostrophe_mode"]
@@ -1696,7 +1871,7 @@ def _submenu_text_preprocessing(state: dict, app_config) -> dict:
 def _submenu_output_location(state: dict, app_config) -> dict:
     """Set per-job output directory."""
     from InquirerPy import inquirer
-    from kenkui.services.workflow_service import reset_output_location
+    from .state import reset_output_location
 
     current = state.get("output_dir") or str(Path(state["_book_path"]).parent)
 
@@ -1734,7 +1909,7 @@ def _submenu_manage_voices(state: dict, app_config) -> None:
 
 def _state_to_job_kwargs(state: dict) -> dict:
     """Convert wizard state dict to job kwargs."""
-    from kenkui.services.job_service import build_job_kwargs_from_state
+    from .state import build_job_kwargs_from_state
     return build_job_kwargs_from_state(state)
 
 
@@ -1761,6 +1936,36 @@ def _step_voice(state: dict, app_config) -> dict:
     return _edit_narrator_voice(state, app_config)
 
 
+def _edit_voice_assignment_mode(state: dict, app_config) -> dict:
+    """Prompt for voice assignment mode (simple/advanced) and, if simple, pick male/female voices."""
+    from InquirerPy import inquirer
+
+    narrator_voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
+    current_mode = state.get("voice_assignment_mode", "advanced")
+
+    mode = _wizard_execute(inquirer.select(
+        message="Character voice assignment mode:",
+        choices=[
+            {"name": "Simple   — all males → one voice, all females → another", "value": "simple"},
+            {"name": "Advanced — individual voice per character", "value": "advanced"},
+        ],
+        default=current_mode,
+    ))
+    if mode is None:
+        return state
+
+    state = {**state, "voice_assignment_mode": mode}
+
+    if mode == "simple":
+        male_voice, female_voice = _prompt_simple_voice_pair(narrator_voice, state)
+        state = {**state, "simple_male_voice": male_voice, "simple_female_voice": female_voice}
+    else:
+        # Clear any stale simple-mode voices when switching to advanced.
+        state = {k: v for k, v in state.items() if k not in ("simple_male_voice", "simple_female_voice")}
+
+    return state
+
+
 def _step_voices(state: dict, app_config) -> dict:
     """Voices step (multi/chapter-voice): narrator voice, series, and chapter assignment."""
     from InquirerPy import inquirer
@@ -1771,20 +1976,28 @@ def _step_voices(state: dict, app_config) -> dict:
     if mode == "chapter":
         return _setup_chapter_voice(state)
 
-    # Multi-voice: narrator voice + series
+    # Multi-voice: narrator voice + series + voice assignment mode
     while True:
         voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
         series_slug = state.get("series_slug")
         series_manifest = state.get("_series_manifest")
         series_name = getattr(series_manifest, "name", None) or series_slug or "None"
+        assignment_mode = state.get("voice_assignment_mode", "advanced")
+        if assignment_mode == "simple":
+            _m = state.get("simple_male_voice", "?")
+            _f = state.get("simple_female_voice", "?")
+            assignment_label = f"Simple (♂ {_m} / ♀ {_f})"
+        else:
+            assignment_label = "Advanced"
 
         action = _wizard_execute(inquirer.select(
             message="Voices",
             choices=[
-                Choice("voice",  f"  Narrator / fallback voice   {voice} →"),
-                Choice("series", f"  Series                      {series_name} →"),
+                Choice("voice",      f"  Narrator / fallback voice   {voice} →"),
+                Choice("series",     f"  Series                      {series_name} →"),
+                Choice("assignment", f"  Voice assignment            {assignment_label} →"),
                 Separator("────────────────────────────────────────────"),
-                Choice("back",   "  ← Back"),
+                Choice("back",       "  ← Back"),
             ],
         ))
         if action == "back" or action is None:
@@ -1793,6 +2006,8 @@ def _step_voices(state: dict, app_config) -> dict:
             state = _edit_narrator_voice(state, app_config)
         elif action == "series":
             state = _edit_series(state)
+        elif action == "assignment":
+            state = _edit_voice_assignment_mode(state, app_config)
     return state
 
 
@@ -1800,7 +2015,7 @@ def _step_characters(state: dict, app_config) -> dict:
     """Characters step: discovery method, provider, model, execution mode."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice
-    from kenkui.services.workflow_service import set_characters_config
+    from .state import set_characters_config
 
     _METHODS = [
         Choice("auto",     "  auto       — try BookNLP, fall back to LLM"),
@@ -1835,7 +2050,7 @@ def _step_characters(state: dict, app_config) -> dict:
 
 def _step_attribution(state: dict, app_config) -> dict:
     """Attribution step: provider, model, execution mode (independent of discovery)."""
-    from kenkui.services.workflow_service import set_attribution_config
+    from .state import set_attribution_config
 
     current_exec = state.get("job_attribution_execution_mode") or "local"
     attr_provider = (
@@ -1859,7 +2074,7 @@ def _step_generate(state: dict, app_config) -> dict:
     """Generate step: TTS execution, quality, encoding, post-processing, text prep, output."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice, Separator
-    from kenkui.services.workflow_service import set_tts_execution_mode
+    from .state import set_tts_execution_mode
 
     _TTS_EXECUTION = [
         Choice("local", "  local   — run pocket-tts on this machine"),
@@ -2059,85 +2274,11 @@ def _run_step_wizard(book_path: Path, app_config) -> "dict | None":
 # ---------------------------------------------------------------------------
 
 
-def _build_processing_config(job_kwargs: dict, app_config) -> "ProcessingConfig":
+def _build_processing_config(job_kwargs: dict, app_config):
     """Convert wizard job_kwargs + AppConfig into a ProcessingConfig for kenkui.run_job()."""
-    from kenkui.models import (
-        ChapterPreset,
-        ChapterSelection,
-        PostProcessingConfig,
-        ProcessingConfig,
-    )
-    from kenkui.chapter_filter import ChapterFilter, FilterOperation
-    from kenkui.utils import ApostropheMode
+    from .job_config import build_processing_config
 
-    ebook_path = Path(job_kwargs["ebook_path"])
-    output_path = Path(job_kwargs.get("output_path") or str(ebook_path.parent))
-
-    # Chapter selection → filter operations
-    chapter_sel_dict = job_kwargs.get("chapter_selection") or {}
-    chapter_selection = ChapterSelection.from_dict(chapter_sel_dict)
-
-    if chapter_selection.preset in (ChapterPreset.MANUAL, ChapterPreset.CUSTOM) and chapter_selection.included:
-        chapter_filters = [FilterOperation(type="index", value=str(idx)) for idx in chapter_selection.included]
-    elif chapter_selection.preset.value in ChapterFilter.PRESETS:
-        chapter_filters = [FilterOperation(type="preset", value=chapter_selection.preset.value)]
-    else:
-        chapter_filters = [FilterOperation(type="preset", value="content-only")]
-
-    def _pick(job_key, cfg_attr, default=None):
-        v = job_kwargs.get(job_key)
-        return v if v is not None else getattr(app_config, cfg_attr, default)
-
-    # Post-processing config
-    app_pp = getattr(app_config, "post_processing", None)
-    if app_pp is not None:
-        pp_dict = app_pp.to_dict() if hasattr(app_pp, "to_dict") else app_pp.model_dump(mode="json", exclude_none=True)
-        pp_config = PostProcessingConfig.from_dict(pp_dict)
-    else:
-        pp_config = PostProcessingConfig()
-
-    job_pp_enabled = job_kwargs.get("job_post_processing_enabled")
-    if job_pp_enabled is not None:
-        pp_config = PostProcessingConfig.from_dict({**pp_config.to_dict(), "enabled": job_pp_enabled})
-
-    apostrophe_mode = job_kwargs.get("job_apostrophe_mode") or getattr(app_config, "apostrophe_mode", None)
-    if apostrophe_mode is None:
-        apostrophe_mode = ApostropheMode.EXPAND_CONTRACTIONS
-    elif isinstance(apostrophe_mode, str):
-        apostrophe_mode = ApostropheMode(apostrophe_mode)
-
-    annotated_chapters_path = (
-        Path(job_kwargs["annotated_chapters_path"])
-        if job_kwargs.get("annotated_chapters_path")
-        else None
-    )
-
-    return ProcessingConfig(
-        voice=job_kwargs.get("voice") or getattr(app_config, "default_voice", "alba"),
-        ebook_path=ebook_path,
-        output_path=output_path,
-        pause_line_ms=_pick("job_pause_line_ms", "pause_line_ms", 800),
-        pause_chapter_ms=_pick("job_pause_chapter_ms", "pause_chapter_ms", 2000),
-        workers=getattr(app_config, "workers", 2),
-        m4b_bitrate=job_kwargs.get("job_m4b_bitrate") or getattr(app_config, "m4b_bitrate", "96k"),
-        keep_temp=getattr(app_config, "keep_temp", False),
-        debug_html=False,
-        chapter_filters=chapter_filters,
-        speak_chapter_titles=_pick("job_speak_chapter_titles", "speak_chapter_titles", True),
-        pause_before_chapter_title_ms=_pick("job_pause_before_chapter_title_ms", "pause_before_chapter_title_ms", 2000),
-        pause_after_chapter_title_ms=_pick("job_pause_after_chapter_title_ms", "pause_after_chapter_title_ms", 3000),
-        temp=_pick("job_temp", "temp", 0.7),
-        lsd_decode_steps=_pick("job_lsd_decode_steps", "lsd_decode_steps", 1),
-        noise_clamp=_pick("job_noise_clamp", "noise_clamp", None),
-        eos_threshold=_pick("job_eos_threshold", "eos_threshold", -4.0),
-        frames_after_eos=_pick("job_frames_after_eos", "frames_after_eos", None),
-        speaker_voices=job_kwargs.get("speaker_voices") or {},
-        annotated_chapters_path=annotated_chapters_path,
-        chapter_voices=job_kwargs.get("chapter_voices") or {},
-        post_processing=pp_config,
-        _included_indices=chapter_selection.included or [],
-        apostrophe_mode=apostrophe_mode,
-    )
+    return build_processing_config(job_kwargs, app_config)
 
 
 # ---------------------------------------------------------------------------
@@ -2147,21 +2288,61 @@ def _build_processing_config(job_kwargs: dict, app_config) -> "ProcessingConfig"
 
 def _run_job_with_progress(config) -> int:
     """Call kenkui.run_job() with a Rich progress bar. Returns 0 on success, 1 on failure."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     with Progress(
         SpinnerColumn(),
         BarColumn(),
         TextColumn("[progress.percentage]{task.percentage:>5.1f}%"),
         TextColumn("{task.description}"),
+        KentuiEtaColumn(),
         TimeElapsedColumn(),
         console=console,
     ) as prog:
         task = prog.add_task("Starting…", total=100)
+        chapter_tasks: dict[int, int] = {}
+        eta_estimator = KentuiEtaEstimator()
 
-        def _on_progress(percent: float, chapter: str, eta: int):
-            desc = chapter[:60] if chapter else "Processing…"
-            prog.update(task, completed=percent, description=desc)
+        def _on_progress(event):
+            desc = event.message[:60] if event.message else "Processing…"
+            prog.update(
+                task,
+                completed=progress_percent(event),
+                description=desc,
+                eta_seconds=eta_estimator.estimate(event),
+            )
+            active = tuple(
+                sorted(
+                    getattr(event, "active_chapters", ()) or (),
+                    key=lambda chapter: chapter.index,
+                )
+            )
+            active_indices = {chapter.index for chapter in active}
+            for chapter in active:
+                chapter_task = chapter_tasks.get(chapter.index)
+                total = chapter.total_units if chapter.total_units > 0 else 1
+                completed = min(chapter.completed_units, total)
+                description = f"  [{chapter.index:>3}] {chapter.title or '(untitled)'}"
+                if chapter_task is None:
+                    chapter_task = prog.add_task(
+                        description[:80],
+                        total=total,
+                        completed=completed,
+                        eta_seconds=None,
+                    )
+                    chapter_tasks[chapter.index] = chapter_task
+                else:
+                    prog.update(
+                        chapter_task,
+                        total=total,
+                        completed=completed,
+                        description=description[:80],
+                        eta_seconds=None,
+                        visible=True,
+                    )
+            for chapter_index, chapter_task in list(chapter_tasks.items()):
+                if chapter_index not in active_indices:
+                    prog.update(chapter_task, visible=False, eta_seconds=None)
 
         try:
             ok = kenkui.run_job(config, progress_callback=_on_progress)
@@ -2199,27 +2380,66 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
     attribution_model = job_kwargs.get("job_attribution_model") or nlp_model
     series_slug = job_kwargs.get("series_slug")
     narrator_voice = job_kwargs.get("voice", "alba")
+    voice_assignment_mode = job_kwargs.get("voice_assignment_mode")
+    simple_male_voice = job_kwargs.get("simple_male_voice")
+    simple_female_voice = job_kwargs.get("simple_female_voice")
+
+    if voice_assignment_mode is None:
+        from InquirerPy import inquirer
+
+        voice_assignment_mode = _wizard_execute(inquirer.select(
+            message="Character voice assignment mode:",
+            choices=[
+                {
+                    "name": "Simple   — all males → one voice, all females → another",
+                    "value": "simple",
+                },
+                {
+                    "name": "Advanced — individual voice per character",
+                    "value": "advanced",
+                },
+            ],
+            default="advanced",
+        ))
+        if voice_assignment_mode is not None:
+            job_kwargs = {**job_kwargs, "voice_assignment_mode": voice_assignment_mode}
+
+    if voice_assignment_mode == "simple" and not (simple_male_voice and simple_female_voice):
+        simple_male_voice, simple_female_voice = _prompt_simple_voice_pair(
+            narrator_voice,
+            {
+                "simple_male_voice": simple_male_voice,
+                "simple_female_voice": simple_female_voice,
+            },
+        )
+        job_kwargs = {
+            **job_kwargs,
+            "simple_male_voice": simple_male_voice,
+            "simple_female_voice": simple_female_voice,
+        }
 
     # Upfront cache check — may skip NLP steps entirely
-    restored = _prompt_restore_from_cache(book_path)
-    # When restoring from any cache the user already saw (and implicitly declined)
-    # the attribution cache in the upfront picker — don't show it again.
-    _skip_attribution_cache = restored is not None
+    cache_decision = _prompt_restore_from_cache(book_path)
+    scan_result = None
 
-    if restored is not None:
-        kind, result, cache_path = restored
+    if cache_decision.kind in {"roster", "attribution"} and cache_decision.result is not None:
+        result = cache_decision.result
         speaker_voices = _prompt_multivoice_character_voices(
             result,
             narrator_voice,
             excluded_voices=[narrator_voice],
+            mode=voice_assignment_mode,
+            simple_male_voice=simple_male_voice,
+            simple_female_voice=simple_female_voice,
         )
         job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
 
-        if kind == "attribution" and cache_path:
+        if cache_decision.kind == "attribution" and cache_decision.cache_path:
             # Full restoration: skip both character scan and attribution
-            job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_path)}
+            job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_decision.cache_path)}
             return job_kwargs
-        # kind == "roster": skip character scan, fall through to attribution below
+        # Roster restoration skips character scan, then runs attribution-only below.
+        scan_result = result
     else:
         # No cache restored — run Stage 1-2 character scan
         scan_result = _run_fast_scan(
@@ -2251,19 +2471,33 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             scan_result,
             narrator_voice,
             excluded_voices=[narrator_voice],
+            mode=voice_assignment_mode,
+            simple_male_voice=simple_male_voice,
+            simple_female_voice=simple_female_voice,
         )
         job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
 
-    # Stage 3-4: full attribution (needed for per-segment speaker labels)
-    _, cache_path = _run_full_analysis(
-        book_path, nlp_model,
-        nlp_provider=nlp_provider,
-        series_slug=series_slug,
-        attribution_provider=attribution_provider,
-        attribution_model=attribution_model,
-        discovery_method=discovery_method,
-        use_cache=not _skip_attribution_cache,
-    )
+    roster = getattr(scan_result, "roster", None)
+    if roster is not None:
+        _, cache_path = _run_attribution_only(
+            book_path,
+            roster,
+            job_kwargs,
+            nlp_model,
+            nlp_provider=nlp_provider,
+            attribution_provider=attribution_provider,
+            attribution_model=attribution_model,
+        )
+    else:
+        _, cache_path = _run_full_analysis(
+            book_path, nlp_model,
+            nlp_provider=nlp_provider,
+            series_slug=series_slug,
+            attribution_provider=attribution_provider,
+            attribution_model=attribution_model,
+            discovery_method=discovery_method,
+            use_cache=not cache_decision.disables_later_cache_reads,
+        )
     if cache_path:
         job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_path)}
     else:
@@ -2304,7 +2538,7 @@ def cmd_add(args) -> int:
 
         if getattr(args, "config", None):
             # Headless mode: run with config defaults, no wizard.
-            from kenkui.services.job_service import build_headless_job_kwargs
+            from .state import build_headless_job_kwargs
             job_kwargs = build_headless_job_kwargs(args, app_config)
             console.print(f"[bold]Book:[/bold]    {book_path}")
             config = _build_processing_config(job_kwargs, app_config)
@@ -2334,39 +2568,46 @@ cmd_convert = cmd_add
 def configure_provider() -> None:
     """Interactive wizard to configure a cloud NLP provider and save credentials."""
     from InquirerPy import inquirer
-    from kenkui.config import (
-        CREDENTIALS_PATH,
-        ProviderCredentials,
-        load_provider_credentials,
-        save_provider_credentials,
-    )
-
-    _PROVIDER_MODELS = {
-        "anthropic": "claude-sonnet-4-6",
-        "openai": "gpt-4o",
-        "google": "gemini/gemini-2.0-flash",
-    }
+    from .. import kenkui_api as kenkui
+    from .model_discovery import default_model_for_provider, model_choices
 
     provider = inquirer.select(
         message="Select NLP provider:",
-        choices=["anthropic", "openai", "google"],
+        choices=["anthropic", "openai", "google", "litellm", "openrouter"],
     ).execute()
 
     api_key = inquirer.secret(
         message=f"Enter your {provider} API key:",
     ).execute()
 
-    default_model = inquirer.text(
-        message="Default model (press Enter to use recommended):",
-        default=_PROVIDER_MODELS.get(provider, ""),
-    ).execute()
+    fallback_model = default_model_for_provider(provider)
+    choices = model_choices(provider, api_key)
+    if choices:
+        choices.append({"name": "Enter model ID manually…", "value": "__custom__"})
+        selected_model = inquirer.select(
+            message="Default model:",
+            choices=choices,
+            default=fallback_model,
+        ).execute()
+        if selected_model == "__custom__":
+            default_model = inquirer.text(
+                message="Default model:",
+                default=fallback_model,
+            ).execute()
+        else:
+            default_model = selected_model
+    else:
+        default_model = inquirer.text(
+            message="Default model:",
+            default=fallback_model,
+        ).execute()
 
-    existing = load_provider_credentials()
-    existing[provider] = ProviderCredentials(
+    existing = kenkui.load_provider_credentials()
+    existing[provider] = kenkui.ProviderCredentials(
         api_key=api_key,
-        default_model=default_model or _PROVIDER_MODELS.get(provider, ""),
+        default_model=default_model or fallback_model,
     )
-    save_provider_credentials(existing)
+    kenkui.save_provider_credentials(existing)
 
-    print(f"\nCredentials for '{provider}' saved to {CREDENTIALS_PATH}")
+    print(f"\nCredentials for '{provider}' saved.")
     print(f"  Set nlp_provider = \"{provider}\" in your kenkui config to use it.\n")

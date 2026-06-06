@@ -22,17 +22,10 @@ console = Console()
 def _cmd_config_set(args) -> int:
     """Non-interactive: apply KEY=VALUE pairs to the active config file."""
     import os
-    from kenkui.config import (
-        DEFAULT_CONFIG_PATH,
-        load_app_config,
-        resolve_config_path,
-        save_app_config,
-    )
-    from kenkui.models import AppConfig
+    from .. import kenkui_api as kenkui
 
     raw_path = getattr(args, "path", None) or os.environ.get("KENKUI_CONFIG")
-    path = resolve_config_path(raw_path)
-    config = load_app_config(raw_path)
+    config = kenkui.load_config(raw_path)
 
     overrides: dict = {}
     for pair in args.set_values:
@@ -45,13 +38,12 @@ def _cmd_config_set(args) -> int:
     base = config.to_dict()
     base.update(overrides)
     try:
-        updated = AppConfig.from_dict(base)
+        updated = kenkui.AppConfig.from_dict(base)
     except Exception as exc:
         console.print(f"[red]Invalid config value: {exc}[/red]")
         return 1
 
-    save_path = path if path.exists() else DEFAULT_CONFIG_PATH
-    save_app_config(updated, save_path)
+    save_path = kenkui.save_config(updated, raw_path)
     console.print(f"[green]Config saved: {save_path}[/green]")
     for pair in args.set_values:
         console.print(f"  {pair}")
@@ -97,7 +89,7 @@ def cmd_config(args) -> int:
             self(document.text)
 
     # ---- Load current config and available voices -----------------------
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     try:
         cfg = kenkui.load_config(getattr(args, "path", None)).to_dict()
@@ -122,48 +114,109 @@ def cmd_config(args) -> int:
     # ---- API Keys (absorbs configure-provider) ------------------------
     console.print("\n[bold cyan]── API Keys ──[/bold cyan]")
 
-    from kenkui.config import (
-        CREDENTIALS_PATH,
-        ProviderCredentials,
-        load_provider_credentials,
-        save_provider_credentials,
-    )
-
-    _PROVIDER_MODELS = {
-        "anthropic": "claude-sonnet-4-6",
-        "openai": "gpt-4o",
-        "google": "gemini/gemini-2.0-flash",
-    }
+    ProviderCredentials = kenkui.ProviderCredentials
+    load_provider_credentials = kenkui.load_provider_credentials
+    save_provider_credentials = kenkui.save_provider_credentials
+    from .model_discovery import default_model_for_provider, model_choices
     existing_creds = load_provider_credentials()
-    existing_summary = (
-        ", ".join(existing_creds.keys()) if existing_creds else "none configured"
-    )
-    console.print(f"[dim]Currently configured: {existing_summary}[/dim]")
 
-    configure_api = inquirer.confirm(
-        message="Configure a cloud NLP provider API key?",
-        default=False,
-    ).execute()
+    def _pick_model(provider: str, api_key: str) -> str:
+        choices = model_choices(provider, api_key)
+        default_model = default_model_for_provider(provider)
+        if choices:
+            choices.append({"name": "Enter model ID manually…", "value": "__custom__"})
+            selected_model = inquirer.select(
+                message="Default model:",
+                choices=choices,
+                default=default_model,
+            ).execute()
+            if selected_model != "__custom__":
+                return selected_model
+        return inquirer.text(
+            message="Default model:",
+            default=default_model,
+        ).execute().strip() or default_model
 
-    if configure_api:
-        api_provider = inquirer.select(
-            message="Select provider:",
-            choices=["anthropic", "openai", "google"],
+    while True:
+        configured = ", ".join(
+            f"{provider} ({cred.default_model or default_model_for_provider(provider)})"
+            for provider, cred in sorted(existing_creds.items())
+        ) or "none configured"
+        console.print(f"[dim]Configured providers: {configured}[/dim]")
+        action = inquirer.select(
+            message="Provider credentials:",
+            choices=[
+                {"name": "List configured providers", "value": "list"},
+                {"name": "Add/update provider", "value": "upsert"},
+                {"name": "Remove provider", "value": "remove"},
+                {"name": "Set default provider/model", "value": "default"},
+                {"name": "Back", "value": "back"},
+            ],
+            default="back",
         ).execute()
-        api_key = inquirer.secret(
-            message=f"Enter {api_provider} API key:",
-        ).execute()
-        api_model = inquirer.text(
-            message="Default model (Enter for recommended):",
-            default=_PROVIDER_MODELS.get(api_provider, ""),
-        ).execute()
-        existing_creds[api_provider] = ProviderCredentials(
-            api_key=api_key,
-            default_model=api_model.strip() or _PROVIDER_MODELS.get(api_provider, ""),
-        )
-        save_provider_credentials(existing_creds)
-        console.print(f"[green]✓ Credentials for '{api_provider}' saved to {CREDENTIALS_PATH}.[/green]")
-        console.print(f'[dim]Set nlp_provider = "{api_provider}" in your config to use it.[/dim]')
+
+        if action == "back":
+            break
+        if action == "list":
+            table = Table(title="Configured NLP Providers", show_header=True)
+            table.add_column("Provider")
+            table.add_column("Default model")
+            for provider, cred in sorted(existing_creds.items()):
+                table.add_row(provider, cred.default_model or default_model_for_provider(provider))
+            console.print(table)
+            continue
+        if action == "upsert":
+            api_provider = inquirer.select(
+                message="Select provider:",
+                choices=["anthropic", "openai", "google", "litellm", "openrouter"],
+                default=cfg.get("nlp_provider", "openrouter"),
+            ).execute()
+            api_key = inquirer.secret(
+                message=f"Enter {api_provider} API key:",
+            ).execute()
+            api_model = _pick_model(api_provider, api_key)
+            existing_creds[api_provider] = ProviderCredentials(
+                api_key=api_key,
+                default_model=api_model,
+            )
+            save_provider_credentials(existing_creds)
+            console.print(f"[green]✓ Credentials for '{api_provider}' saved.[/green]")
+            continue
+        if action == "remove":
+            if not existing_creds:
+                console.print("[dim]No providers configured.[/dim]")
+                continue
+            api_provider = inquirer.select(
+                message="Remove provider:",
+                choices=sorted(existing_creds),
+            ).execute()
+            existing_creds.pop(api_provider, None)
+            save_provider_credentials(existing_creds)
+            console.print(f"[green]Removed '{api_provider}'.[/green]")
+            continue
+        if action == "default":
+            provider_choices = ["ollama", *sorted(existing_creds)]
+            api_provider = inquirer.select(
+                message="Default NLP provider:",
+                choices=provider_choices,
+                default=cfg.get("nlp_provider", "ollama"),
+            ).execute()
+            if api_provider == "ollama":
+                api_model = inquirer.text(
+                    message="Default NLP model:",
+                    default=cfg.get("nlp_model", "llama3.2"),
+                ).execute().strip() or "llama3.2"
+            else:
+                cred = existing_creds[api_provider]
+                api_model = _pick_model(api_provider, cred.api_key)
+                existing_creds[api_provider] = ProviderCredentials(
+                    api_key=cred.api_key,
+                    default_model=api_model,
+                )
+                save_provider_credentials(existing_creds)
+            cfg["nlp_provider"] = api_provider
+            cfg["nlp_model"] = api_model
+            console.print(f"[green]Default NLP provider set to '{api_provider}'.[/green]")
 
     # ---- Prompt each field --------------------------------------------
 
@@ -617,10 +670,8 @@ def cmd_config(args) -> int:
         "post_processing": post_processing,
     }
 
-    from kenkui.models import AppConfig
-
     try:
-        updated_config = AppConfig.from_dict(updated)
+        updated_config = kenkui.AppConfig.from_dict(updated)
     except Exception as exc:
         console.print(f"[red]Invalid config value: {exc}[/red]")
         return 1

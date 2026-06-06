@@ -61,7 +61,7 @@ def _voice_table(voices) -> Table:
 
 def cmd_voices_list(args) -> None:
     """List all available voices with metadata."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     voices = kenkui.list_voices(
         gender=getattr(args, "gender", None),
@@ -81,7 +81,7 @@ def cmd_voices_list(args) -> None:
 def cmd_voices_fetch(args) -> None:
     """Download uncompiled custom voices from a HuggingFace repo."""
     import os
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     hf_repo = getattr(args, "repo", None) or os.environ.get("KENKUI_VOICES_REPO", "")
     if not hf_repo:
@@ -107,12 +107,12 @@ def cmd_voices_fetch(args) -> None:
         console.print(f"[red]Fetch failed: {result.message}[/red]")
         sys.exit(1)
 
-    console.print(f"[green]Done! Run [bold]kentui voices list[/bold] to see the new voices.[/green]")
+    console.print("[green]Done! Run [bold]kentui voices list[/bold] to see the new voices.[/green]")
 
 
 def cmd_voices_download(args) -> int:
     """Download compiled voices from HuggingFace."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     force = getattr(args, "force", False)
     console.print("Downloading voices from HuggingFace…")
@@ -135,7 +135,7 @@ def cmd_voices_download(args) -> int:
 
 def cmd_voices_exclude(args) -> None:
     """Add a voice to the excluded-from-auto-assignment list."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     voice_name: str = args.voice
     result = kenkui.exclude_voice(voice_name)
@@ -146,7 +146,7 @@ def cmd_voices_exclude(args) -> None:
 
 def cmd_voices_include(args) -> None:
     """Remove a voice from the excluded list, restoring it to auto-assignment."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     voice_name: str = args.voice
     kenkui.include_voice(voice_name)
@@ -156,10 +156,10 @@ def cmd_voices_include(args) -> None:
 def cmd_voices_cast(args) -> None:
     """Display character roster for a book from the NLP cache (fuzzy title match)."""
     import json
-    from kenkui.config import CONFIG_DIR
+    from .. import kenkui_api
 
     query: str = getattr(args, "title", "").lower().strip()
-    cache_dir = CONFIG_DIR / "nlp_cache"
+    cache_dir = kenkui_api.CACHE_DIR / "nlp_cache"
 
     if not cache_dir.exists():
         console.print("[yellow]No NLP cache found. Run a multi-voice job first.[/yellow]")
@@ -229,7 +229,7 @@ def cmd_voices_cast(args) -> None:
 def cmd_voices_audition(args) -> None:
     """Synthesize a short voice preview and open it in the system audio player."""
     import subprocess
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     voice_name: str = args.voice
     text: str = getattr(args, "text", None) or DEFAULT_AUDITION_TEXT
@@ -269,7 +269,7 @@ def cmd_voices_audition(args) -> None:
 
 def _voices_interactive() -> None:
     """Display voice list inline (no sys.exit). Called from confirmation screen."""
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     try:
         voices = kenkui.list_voices()
@@ -293,7 +293,7 @@ def _tui_execute(prompt):
 def _do_tui_audition(voice_name: str) -> None:
     """Synthesize a preview from within the TUI."""
     import subprocess
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     console.print(f"\n[yellow]Synthesizing preview for [bold]{voice_name}[/bold]…[/yellow]")
 
@@ -319,7 +319,7 @@ def _do_tui_audition(voice_name: str) -> None:
 def _tui_voice_actions(voice_name: str) -> None:
     """Per-voice action sub-menu. Loops until user chooses Back."""
     from InquirerPy import inquirer
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     while True:
         meta = kenkui.get_voice(voice_name)
@@ -385,7 +385,7 @@ def _tui_voice_actions(voice_name: str) -> None:
 def _tui_browse() -> None:
     """Browse all voices with fuzzy search; drill into action sub-menu on select."""
     from InquirerPy import inquirer
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     while True:
         try:
@@ -417,7 +417,7 @@ def _tui_browse() -> None:
 def _tui_pool() -> None:
     """Show excluded voices and offer bulk-restore via checkbox."""
     from InquirerPy import inquirer
-    import kenkui
+    from .. import kenkui_api as kenkui
 
     try:
         voices = kenkui.list_voices()

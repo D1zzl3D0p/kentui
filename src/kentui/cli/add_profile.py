@@ -55,6 +55,6 @@ def _quality_from_profile(profile: dict, app_config) -> dict:
     Returns the ``quality_overrides`` sub-dict if present, or ``{}`` on first run.
     ``app_config`` is accepted for future use but is not used by the current implementation.
     """
-    from kenkui.services.confirmation_service import quality_overrides_from_profile
+    from .state import quality_overrides_from_profile
 
     return quality_overrides_from_profile(profile)

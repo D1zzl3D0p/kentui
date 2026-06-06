@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from argparse import Namespace
-from io import StringIO
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-import pytest
 
 
 def _make_voice_info(name="alba", source="builtin", gender="Female", accent="British",
@@ -39,7 +37,7 @@ class TestCmdVoicesList:
             _make_voice_info("cosette", "builtin", "Female", "American"),
         ]
 
-        with patch("kenkui.list_voices", return_value=voices):
+        with patch("kentui.kenkui_api.list_voices", return_value=voices):
             cmd_voices_list(Namespace(gender=None, accent=None, dataset=None, source=None))
 
         out, _ = capsys.readouterr()
@@ -49,7 +47,7 @@ class TestCmdVoicesList:
     def test_no_voices_prints_warning(self, capsys):
         from kentui.cli.voices import cmd_voices_list
 
-        with patch("kenkui.list_voices", return_value=[]):
+        with patch("kentui.kenkui_api.list_voices", return_value=[]):
             cmd_voices_list(Namespace(gender=None, accent=None, dataset=None, source=None))
 
         out, _ = capsys.readouterr()
@@ -58,7 +56,7 @@ class TestCmdVoicesList:
     def test_passes_filters_to_kenkui(self):
         from kentui.cli.voices import cmd_voices_list
 
-        with patch("kenkui.list_voices", return_value=[]) as mock_list:
+        with patch("kentui.kenkui_api.list_voices", return_value=[]) as mock_list:
             cmd_voices_list(Namespace(gender="Female", accent="British", dataset=None, source="builtin"))
 
         mock_list.assert_called_once_with(gender="Female", accent="British", dataset=None, source="builtin")
@@ -76,7 +74,7 @@ class TestCmdVoicesExclude:
 
         mock_result = ExcludeResult(excluded_voices=["alba"], warning=None)
 
-        with patch("kenkui.exclude_voice", return_value=mock_result):
+        with patch("kentui.kenkui_api.exclude_voice", return_value=mock_result):
             cmd_voices_exclude(Namespace(voice="alba"))
 
         out, _ = capsys.readouterr()
@@ -92,7 +90,7 @@ class TestCmdVoicesExclude:
             warning="All Female voices have been excluded from the pool.",
         )
 
-        with patch("kenkui.exclude_voice", return_value=mock_result):
+        with patch("kentui.kenkui_api.exclude_voice", return_value=mock_result):
             cmd_voices_exclude(Namespace(voice="alba"))
 
         out, _ = capsys.readouterr()
@@ -106,7 +104,7 @@ class TestCmdVoicesInclude:
 
         mock_result = IncludeResult(excluded_voices=[])
 
-        with patch("kenkui.include_voice", return_value=mock_result):
+        with patch("kentui.kenkui_api.include_voice", return_value=mock_result):
             cmd_voices_include(Namespace(voice="alba"))
 
         out, _ = capsys.readouterr()
@@ -127,7 +125,7 @@ class TestCmdVoicesAudition:
         mock_result = AudioPreviewResult(audio_path="/tmp/preview.wav", duration_ms=3000)
 
         with (
-            patch("kenkui.audition_voice", return_value=mock_result),
+            patch("kentui.kenkui_api.audition_voice", return_value=mock_result),
             patch("subprocess.Popen") as mock_popen,
         ):
             cmd_voices_audition(Namespace(voice="alba", text=None))
@@ -144,7 +142,7 @@ class TestCmdVoicesAudition:
         custom_text = "Hello world, this is a test."
 
         with (
-            patch("kenkui.audition_voice", return_value=mock_result) as mock_aud,
+            patch("kentui.kenkui_api.audition_voice", return_value=mock_result) as mock_aud,
             patch("subprocess.Popen"),
         ):
             cmd_voices_audition(Namespace(voice="cosette", text=custom_text))
@@ -164,7 +162,7 @@ class TestVoicesInteractive:
 
         voices = [_make_voice_info("alba"), _make_voice_info("cosette")]
 
-        with patch("kenkui.list_voices", return_value=voices):
+        with patch("kentui.kenkui_api.list_voices", return_value=voices):
             _voices_interactive()
 
         out, _ = capsys.readouterr()
@@ -173,7 +171,7 @@ class TestVoicesInteractive:
     def test_shows_dim_message_when_no_voices(self, capsys):
         from kentui.cli.voices import _voices_interactive
 
-        with patch("kenkui.list_voices", return_value=[]):
+        with patch("kentui.kenkui_api.list_voices", return_value=[]):
             _voices_interactive()
 
         out, _ = capsys.readouterr()
@@ -182,7 +180,7 @@ class TestVoicesInteractive:
     def test_handles_kenkui_exception_gracefully(self, capsys):
         from kentui.cli.voices import _voices_interactive
 
-        with patch("kenkui.list_voices", side_effect=RuntimeError("disk failure")):
+        with patch("kentui.kenkui_api.list_voices", side_effect=RuntimeError("disk failure")):
             _voices_interactive()
 
         out, _ = capsys.readouterr()
@@ -201,7 +199,7 @@ class TestCmdVoicesDownload:
 
         mock_result = DownloadResult(success=True, path="/voices", message="Download complete")
 
-        with patch("kenkui.download_voice", return_value=mock_result):
+        with patch("kentui.kenkui_api.download_voice", return_value=mock_result):
             result = cmd_voices_download(Namespace(force=False))
 
         assert result == 0
@@ -212,7 +210,7 @@ class TestCmdVoicesDownload:
 
         mock_result = DownloadResult(success=False, path="/voices", message="Network error")
 
-        with patch("kenkui.download_voice", return_value=mock_result):
+        with patch("kentui.kenkui_api.download_voice", return_value=mock_result):
             result = cmd_voices_download(Namespace(force=False))
 
         assert result == 1

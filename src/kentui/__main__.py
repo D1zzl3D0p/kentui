@@ -13,8 +13,16 @@ Sub-commands
   kentui config [name]                Create/edit a named config
   kentui voices                       Interactive voice TUI
   kentui voices list / fetch / download / exclude / include / audition
-  kentui cache                        Clear cache files
+  kentui system                       Interactive system manager (cache + voices)
+  kentui system --clear-nlp           Clear NLP cache (non-interactive)
+  kentui system --clear-all           Clear all caches (non-interactive)
+  kentui system --rm-book <id>        Remove one book's NLP cache files
+  kentui system --rm-provider <name>  Remove one provider's NLP cache files
+  kentui system --list-books          Print NLP book cache table and exit
+  kentui system --list-voices         Print voice table and exit
+  kentui cache                        Clear cache files (simple)
 
+  kentui discover book.epub           Discover characters and cache the roster
   kentui parse book.epub              Stage 1-2 NLP only (entity scan)
   kentui attribute book.epub          Stage 3-4 NLP attribution only
   kentui generate book.epub           TTS + stitch only (requires prior NLP cache)
@@ -126,9 +134,75 @@ def _build_parser() -> argparse.ArgumentParser:
     voices_aud.add_argument("voice", help="Voice name to audition.")
     voices_aud.add_argument("--text", default=None, metavar="TEXT")
 
+    # ---- kentui system -------------------------------------------------------
+    system_p = sub.add_parser(
+        "system",
+        help="System manager — interactive TUI or non-interactive flags for cache/voice management.",
+    )
+    system_p.add_argument(
+        "--clear-nlp",
+        action="store_true",
+        dest="clear_nlp",
+        help="Clear the entire NLP cache directory (no prompt).",
+    )
+    system_p.add_argument(
+        "--clear-all",
+        action="store_true",
+        dest="clear_all",
+        help="Clear all caches (NLP, book parse, series, BookNLP) (no prompt).",
+    )
+    system_p.add_argument(
+        "--rm-book",
+        default=None,
+        metavar="ID_OR_TITLE",
+        dest="rm_book",
+        help="Remove all NLP cache files for one book (by hash prefix or title substring).",
+    )
+    system_p.add_argument(
+        "--rm-provider",
+        default=None,
+        metavar="NAME",
+        dest="rm_provider",
+        help="Remove all NLP cache files for a given provider.",
+    )
+    system_p.add_argument(
+        "--list-books",
+        action="store_true",
+        dest="list_books",
+        help="Print the NLP book cache table and exit.",
+    )
+    system_p.add_argument(
+        "--list-voices",
+        action="store_true",
+        dest="list_voices",
+        help="Print the voice table and exit.",
+    )
+
     # ---- kentui cache -------------------------------------------------------
     cache_p = sub.add_parser("cache", help="Clear kenkui cache files.")
     cache_p.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompt.")
+
+    # ---- kentui discover ----------------------------------------------------
+    discover_p = sub.add_parser("discover", help="Discover characters and cache the roster.")
+    discover_p.add_argument("book", type=Path, help="Path to the ebook file.")
+    discover_p.add_argument(
+        "--method", choices=["auto", "booknlp", "llm", "spacy"], default="auto",
+        help="Discovery method (default: auto).",
+    )
+    discover_p.add_argument(
+        "--provider", default=None, metavar="NAME",
+        help="NLP provider override (e.g. anthropic, openai, ollama).",
+    )
+    discover_p.add_argument("--model", default=None, metavar="MODEL", help="NLP model override.")
+    discover_p.add_argument(
+        "--description", default=None,
+        help="Short label for this roster in the cache picker.",
+    )
+    discover_p.add_argument(
+        "--force", action="store_true",
+        help="Re-run even if a cached result exists.",
+    )
+    discover_p.add_argument("-c", "--config", default=None, metavar="PATH_OR_NAME")
 
     # ---- kentui parse / attribute / generate --------------------------------
     for cmd, help_text in [
@@ -161,11 +235,11 @@ def _ensure_voices() -> None:
     """Download compiled voices on first run if not present."""
     from rich.console import Console
     from rich.panel import Panel
-    from kenkui.voice_download import voices_are_present, download_voices
+    from . import kenkui_api
 
     console = Console()
     try:
-        if not voices_are_present():
+        if not kenkui_api.compiled_voices_available():
             console.print(Panel(
                 "[bold]Voice files not found.[/bold]\n"
                 "Downloading compiled voices from HuggingFace (~440 MB)…\n"
@@ -173,7 +247,9 @@ def _ensure_voices() -> None:
                 title="First Run Setup",
                 border_style="cyan",
             ))
-            download_voices()
+            result = kenkui_api.download_voice()
+            if not result.success:
+                raise RuntimeError(result.message)
             console.print("[green]✓ Voices downloaded successfully.[/green]")
     except Exception as exc:
         console.print(f"[yellow]Warning: Could not download voices: {exc}[/yellow]")
@@ -249,13 +325,19 @@ def main() -> None:
             cmd_voices_tui(args)
         sys.exit(0)
 
+    elif command == "system":
+        from .cli.system import dispatch_system
+
+        dispatch_system(args)
+        sys.exit(0)
+
     elif command == "cache":
         from .cli.cache import cmd_cache
 
         cmd_cache(args)
         sys.exit(0)
 
-    elif command in ("parse", "attribute", "generate"):
+    elif command in ("discover", "parse", "attribute", "generate"):
         from .cli.steps import cmd_step
 
         sys.exit(cmd_step(command, args))

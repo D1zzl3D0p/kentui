@@ -7,10 +7,8 @@ from pathlib import Path
 
 def _get_cache_dirs() -> list[Path]:
     """Return the list of kenkui cache directories to manage."""
-    import os
-    xdg_cache = os.environ.get("XDG_CACHE_HOME", "")
-    base = Path(xdg_cache) if xdg_cache else Path.home() / ".cache"
-    return [base / "kenkui"]
+    from .. import kenkui_api
+    return [kenkui_api.CACHE_DIR]
 
 
 def cmd_cache(args) -> None:

@@ -35,8 +35,8 @@ def _cmd_discover(book: Path, args) -> int:
     """Discover characters and cache the roster. Shows a picker if multiple rosters exist."""
     from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
-    import kenkui
-    from kenkui.nlp import cache_roster, get_cached_roster_or_prompt
+    from .. import kenkui_api as kenkui
+    from .progress import update_task_from_event
 
     console = Console()
     config_path = getattr(args, "config", None)
@@ -48,14 +48,17 @@ def _cmd_discover(book: Path, args) -> int:
     force = getattr(args, "force", False)
 
     if not force:
-        cached = get_cached_roster_or_prompt(
-            book,
-            method=kenkui_method if kenkui_method != "auto" else None,
-            provider=provider,
-        )
+        rosters = kenkui.list_cached_rosters(book)
+        cached = None
+        for meta in rosters:
+            if (
+                (kenkui_method == "auto" or meta.method == kenkui_method)
+                and (provider is None or meta.provider == provider)
+            ):
+                cached = meta.load()
+                break
         if cached is not None:
-            label = cached.description or f"{cached.method} · {cached.provider}"
-            console.print(f"[dim]Using cached roster ({label} · {cached.created_at})[/dim]")
+            console.print("[dim]Using cached roster[/dim]")
             return 0
 
     with Progress(
@@ -73,14 +76,24 @@ def _cmd_discover(book: Path, args) -> int:
                 discovery_method=kenkui_method,
                 nlp_provider=provider,
                 nlp_model=model,
-                progress_callback=lambda pct, msg: prog.update(task, completed=pct, description=msg or "Extracting…"),
+                progress_callback=lambda pct, msg: prog.update(
+                    task,
+                    completed=pct,
+                    description=(msg or "Extracting…")[:80],
+                ),
+                progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    task,
+                    event,
+                    fallback="Extracting characters…",
+                ),
             )
         except FileNotFoundError as exc:
             console.print(f"[red]{exc}[/red]")
             return 1
 
     if description and kenkui_method != "auto":
-        cache_roster(result, book, method=kenkui_method, provider=provider, model=model, description=description)
+        kenkui.cache_roster(result, book, method=kenkui_method, provider=provider, model=model, description=description)
 
     console.print(f"[bold]Characters found:[/bold] {len(result.characters)}")
     for c in result.characters[:10]:
@@ -94,7 +107,8 @@ def _cmd_parse(book: Path, config_path: str | None) -> int:
     """Stage 1-2: scan entities and cache the character roster."""
     from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
-    import kenkui
+    from .. import kenkui_api as kenkui
+    from .progress import update_task_from_event
 
     console = Console()
 
@@ -110,7 +124,17 @@ def _cmd_parse(book: Path, config_path: str | None) -> int:
             result = kenkui.fast_scan(
                 str(book),
                 config_path=config_path,
-                progress_callback=lambda pct, msg: prog.update(task, completed=pct, description=msg or "Extracting…"),
+                progress_callback=lambda pct, msg: prog.update(
+                    task,
+                    completed=pct,
+                    description=(msg or "Extracting…")[:80],
+                ),
+                progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    task,
+                    event,
+                    fallback="Extracting characters…",
+                ),
             )
         except FileNotFoundError as exc:
             console.print(f"[red]{exc}[/red]")
@@ -128,7 +152,8 @@ def _cmd_attribute(book: Path, config_path: str | None) -> int:
     """Stage 3-4: run quote attribution using a cached roster."""
     from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
-    import kenkui
+    from .. import kenkui_api as kenkui
+    from .progress import update_task_from_event
 
     console = Console()
 
@@ -145,8 +170,28 @@ def _cmd_attribute(book: Path, config_path: str | None) -> int:
             result = kenkui.full_analysis(
                 str(book),
                 config_path=config_path,
-                extraction_progress_callback=lambda pct, msg: prog.update(extract_task, completed=pct, description=msg or "Extracting…"),
-                attribution_progress_callback=lambda pct, msg: prog.update(attrib_task, completed=pct, description=msg or "Attributing…"),
+                extraction_progress_callback=lambda pct, msg: prog.update(
+                    extract_task,
+                    completed=pct,
+                    description=(msg or "Extracting…")[:80],
+                ),
+                attribution_progress_callback=lambda pct, msg: prog.update(
+                    attrib_task,
+                    completed=pct,
+                    description=(msg or "Attributing…")[:80],
+                ),
+                extraction_progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    extract_task,
+                    event,
+                    fallback="Extracting characters…",
+                ),
+                attribution_progress_event_callback=lambda event: update_task_from_event(
+                    prog,
+                    attrib_task,
+                    event,
+                    fallback="Attributing dialogue…",
+                ),
             )
         except FileNotFoundError as exc:
             console.print(f"[red]{exc}[/red]")
@@ -160,36 +205,41 @@ def _cmd_attribute(book: Path, config_path: str | None) -> int:
 def _cmd_generate(book: Path, config_path: str | None, output: str | None) -> int:
     """TTS + stitch: generate the audiobook from a cached NLP result."""
     from rich.console import Console
-    from rich.progress import Progress, BarColumn, TextColumn, TimeRemainingColumn
-    import kenkui
+    from rich.progress import Progress, BarColumn, TextColumn
+    from .. import kenkui_api as kenkui
+    from .job_config import build_processing_config
+    from .progress import KentuiEtaColumn, KentuiEtaEstimator, progress_percent
 
     console = Console()
     config = kenkui.load_config(config_path)
 
-    output_path = Path(output) if output else None
-
-    from kenkui.models import ProcessingConfig, FilterOperation
-
-    cfg = ProcessingConfig(
-        voice=config.default_voice,
-        ebook_path=book,
-        output_path=output_path or book.parent,
-        workers=config.workers,
-        m4b_bitrate=config.m4b_bitrate,
-        verbose=config.verbose,
+    cfg = build_processing_config(
+        {
+            "ebook_path": str(book),
+            "voice": config.default_voice,
+            "chapter_selection": {"preset": config.default_chapter_preset, "included": []},
+            "output_path": str(Path(output)) if output else str(book.parent),
+        },
+        config,
     )
 
     with Progress(
         TextColumn("[bold blue]{task.description}"),
         BarColumn(),
         TextColumn("{task.percentage:>3.0f}%"),
-        TimeRemainingColumn(),
+        KentuiEtaColumn(),
         console=console,
     ) as prog:
         task = prog.add_task("Generating audiobook…", total=100)
+        eta_estimator = KentuiEtaEstimator()
 
-        def _progress(pct: float, chapter: str, eta: int) -> None:
-            prog.update(task, completed=pct, description=chapter or "Processing…")
+        def _progress(event) -> None:
+            prog.update(
+                task,
+                completed=progress_percent(event),
+                description=event.message or "Processing…",
+                eta_seconds=eta_estimator.estimate(event),
+            )
 
         success = kenkui.run_job(cfg, progress_callback=_progress)
 

@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from argparse import Namespace
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 
 # ---------------------------------------------------------------------------
@@ -17,9 +15,8 @@ import pytest
 class TestLoadConfig:
     def test_returns_app_config(self, default_app_config, fake_epub):
         from kentui.cli.add import _load_config
-        import kenkui
 
-        with patch("kenkui.load_config", return_value=default_app_config):
+        with patch("kentui.kenkui_api.load_config", return_value=default_app_config):
             args = Namespace(config=None, output=None, apostrophe_mode=None)
             cfg = _load_config(args)
 
@@ -28,7 +25,7 @@ class TestLoadConfig:
     def test_output_override_updates_default_output_dir(self, default_app_config, tmp_path):
         from kentui.cli.add import _load_config
 
-        with patch("kenkui.load_config", return_value=default_app_config):
+        with patch("kentui.kenkui_api.load_config", return_value=default_app_config):
             args = Namespace(config=None, output=str(tmp_path), apostrophe_mode=None)
             cfg = _load_config(args)
 
@@ -38,7 +35,7 @@ class TestLoadConfig:
         from kentui.cli.add import _load_config
         from kenkui.utils import ApostropheMode
 
-        with patch("kenkui.load_config", return_value=default_app_config):
+        with patch("kentui.kenkui_api.load_config", return_value=default_app_config):
             args = Namespace(config=None, output=None, apostrophe_mode="keep")
             cfg = _load_config(args)
 
@@ -47,9 +44,9 @@ class TestLoadConfig:
     def test_no_override_leaves_config_unchanged(self, default_app_config):
         from kentui.cli.add import _load_config
 
-        with patch("kenkui.load_config", return_value=default_app_config) as mock_load:
+        with patch("kentui.kenkui_api.load_config", return_value=default_app_config) as mock_load:
             args = Namespace(config="myconfig", output=None, apostrophe_mode=None)
-            cfg = _load_config(args)
+            _load_config(args)
 
         mock_load.assert_called_once_with("myconfig")
 
@@ -108,7 +105,6 @@ class TestBuildProcessingConfig:
 
     def test_preset_chapter_filter_content_only(self, default_app_config, fake_epub):
         from kentui.cli.add import _build_processing_config
-        from kenkui.chapter_filter import FilterOperation
 
         job_kwargs = _make_job_kwargs(fake_epub, chapter_selection={"preset": "content-only", "included": []})
         cfg = _build_processing_config(job_kwargs, default_app_config)
@@ -119,7 +115,6 @@ class TestBuildProcessingConfig:
 
     def test_manual_chapter_selection_uses_index_filters(self, default_app_config, fake_epub):
         from kentui.cli.add import _build_processing_config
-        from kenkui.chapter_filter import FilterOperation
 
         job_kwargs = _make_job_kwargs(fake_epub, chapter_selection={
             "preset": "custom",
@@ -212,7 +207,7 @@ class TestRunJobWithProgress:
 
         config = self._make_config(fake_epub)
 
-        with patch("kenkui.run_job", return_value=True) as mock_run:
+        with patch("kentui.kenkui_api.run_job", return_value=True) as mock_run:
             result = _run_job_with_progress(config)
 
         assert result == 0
@@ -223,7 +218,7 @@ class TestRunJobWithProgress:
 
         config = self._make_config(fake_epub)
 
-        with patch("kenkui.run_job", return_value=False):
+        with patch("kentui.kenkui_api.run_job", return_value=False):
             result = _run_job_with_progress(config)
 
         assert result == 1
@@ -233,7 +228,7 @@ class TestRunJobWithProgress:
 
         config = self._make_config(fake_epub)
 
-        with patch("kenkui.run_job", side_effect=RuntimeError("TTS failed")):
+        with patch("kentui.kenkui_api.run_job", side_effect=RuntimeError("TTS failed")):
             result = _run_job_with_progress(config)
 
         assert result == 1
@@ -253,8 +248,8 @@ class TestCmdAddHeadless:
         args = Namespace(config="myconfig", output=None, apostrophe_mode=None, book=ebook)
 
         with (
-            patch("kenkui.load_config", return_value=default_app_config),
-            patch("kenkui.services.job_service.build_headless_job_kwargs", return_value={
+            patch("kentui.kenkui_api.load_config", return_value=default_app_config),
+            patch("kentui.cli.state.build_headless_job_kwargs", return_value={
                 "ebook_path": str(ebook),
                 "output_path": None,
                 "voice": "alba",
@@ -263,7 +258,7 @@ class TestCmdAddHeadless:
                 "annotated_chapters_path": None,
                 "chapter_voices": {},
             }),
-            patch("kenkui.run_job", return_value=True),
+            patch("kentui.kenkui_api.run_job", return_value=True),
         ):
             result = cmd_add(args)
 
@@ -277,8 +272,8 @@ class TestCmdAddHeadless:
         args = Namespace(config="myconfig", output=None, apostrophe_mode=None, book=ebook)
 
         with (
-            patch("kenkui.load_config", return_value=default_app_config),
-            patch("kenkui.services.job_service.build_headless_job_kwargs", return_value={
+            patch("kentui.kenkui_api.load_config", return_value=default_app_config),
+            patch("kentui.cli.state.build_headless_job_kwargs", return_value={
                 "ebook_path": str(ebook),
                 "output_path": None,
                 "voice": "alba",
@@ -287,7 +282,7 @@ class TestCmdAddHeadless:
                 "annotated_chapters_path": None,
                 "chapter_voices": {},
             }),
-            patch("kenkui.run_job", return_value=False),
+            patch("kentui.kenkui_api.run_job", return_value=False),
         ):
             result = cmd_add(args)
 
