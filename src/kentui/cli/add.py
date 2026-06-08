@@ -385,6 +385,7 @@ def _run_full_analysis(
     series_slug: str | None = None,
     attribution_provider: str | None = None,
     attribution_model: str | None = None,
+    openrouter_attribution_concurrency: int | None = None,
     discovery_method: str | None = None,
     use_cache: bool = True,
 ) -> "tuple[object | None, Path | None]":
@@ -444,6 +445,7 @@ def _run_full_analysis(
                 discovery_method=kenkui_method,
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
+                openrouter_attribution_concurrency=openrouter_attribution_concurrency,
                 use_cache=_use_cache,
                 extraction_progress_callback=lambda pct, msg: prog.update(
                     extract_task,
@@ -488,6 +490,7 @@ def _run_attribution_only(
     nlp_provider: str | None = None,
     attribution_provider: str | None = None,
     attribution_model: str | None = None,
+    openrouter_attribution_concurrency: int | None = None,
 ) -> "tuple[object | None, Path | None]":
     """Run quote attribution using a previously discovered roster."""
     import time
@@ -523,6 +526,7 @@ def _run_attribution_only(
                 nlp_provider=nlp_provider,
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
+                openrouter_attribution_concurrency=openrouter_attribution_concurrency,
                 progress_callback=lambda pct, msg: prog.update(
                     attrib_task,
                     completed=pct,
@@ -1529,6 +1533,19 @@ def _prompt_nlp_backend(app_config, default_execution_mode: str = "local") -> tu
     return provider, execution_mode, model
 
 
+def _prompt_openrouter_attribution_concurrency(app_config, current_value: int | None = None) -> int:
+    from InquirerPy import inquirer
+
+    default_value = current_value or getattr(app_config, "nlp_openrouter_attribution_concurrency", 4)
+    value = _wizard_execute(inquirer.text(
+        message="OpenRouter attribution concurrency [1-32]:",
+        default=str(default_value),
+        validate=_RangeValidator(min_val=1, max_val=32),
+        filter=lambda x: int(x.strip()),
+    ))
+    return int(value)
+
+
 def _setup_multi_voice(state: dict, app_config) -> dict:
     """Configure multi-voice mode with deferred NLP scan. Returns updated state.
 
@@ -2053,6 +2070,11 @@ def _step_attribution(state: dict, app_config) -> dict:
     from .state import set_attribution_config
 
     current_exec = state.get("job_attribution_execution_mode") or "local"
+    current_concurrency = state.get("job_openrouter_attribution_concurrency") or getattr(
+        app_config,
+        "nlp_openrouter_attribution_concurrency",
+        4,
+    )
     attr_provider = (
         state.get("job_attribution_provider")
         or state.get("job_nlp_provider")
@@ -2066,8 +2088,17 @@ def _step_attribution(state: dict, app_config) -> dict:
 
     overridden = app_config.model_copy(update={"nlp_provider": attr_provider, "nlp_model": attr_model})
     provider, execution_mode, model = _prompt_nlp_backend(overridden, default_execution_mode=current_exec)
+    concurrency = current_concurrency
+    if provider == "openrouter":
+        concurrency = _prompt_openrouter_attribution_concurrency(app_config, current_concurrency)
 
-    return set_attribution_config(state, provider=provider, model=model, execution_mode=execution_mode)
+    return set_attribution_config(
+        state,
+        provider=provider,
+        model=model,
+        execution_mode=execution_mode,
+        openrouter_concurrency=concurrency,
+    )
 
 
 def _step_generate(state: dict, app_config) -> dict:
@@ -2161,6 +2192,13 @@ def _step_summary_attribution(state: dict, app_config) -> str:
     ).split("/")[-1]
     exec_mode = state.get("job_attribution_execution_mode") or "local"
     backend_label = f"Ollama ({exec_mode})" if provider == "ollama" else provider.capitalize()
+    if provider == "openrouter":
+        concurrency = state.get("job_openrouter_attribution_concurrency") or getattr(
+            app_config,
+            "nlp_openrouter_attribution_concurrency",
+            4,
+        )
+        return f"{backend_label} · {model} · x{concurrency}"
     return f"{backend_label} · {model}"
 
 
@@ -2378,6 +2416,11 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
     discovery_method = job_kwargs.get("job_character_discovery_method") or "auto"
     attribution_provider = job_kwargs.get("job_attribution_provider") or nlp_provider
     attribution_model = job_kwargs.get("job_attribution_model") or nlp_model
+    openrouter_concurrency = job_kwargs.get("job_openrouter_attribution_concurrency") or getattr(
+        app_config,
+        "nlp_openrouter_attribution_concurrency",
+        4,
+    )
     series_slug = job_kwargs.get("series_slug")
     narrator_voice = job_kwargs.get("voice", "alba")
     voice_assignment_mode = job_kwargs.get("voice_assignment_mode")
@@ -2487,6 +2530,7 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             nlp_provider=nlp_provider,
             attribution_provider=attribution_provider,
             attribution_model=attribution_model,
+            openrouter_attribution_concurrency=openrouter_concurrency,
         )
     else:
         _, cache_path = _run_full_analysis(
@@ -2495,6 +2539,7 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             series_slug=series_slug,
             attribution_provider=attribution_provider,
             attribution_model=attribution_model,
+            openrouter_attribution_concurrency=openrouter_concurrency,
             discovery_method=discovery_method,
             use_cache=not cache_decision.disables_later_cache_reads,
         )

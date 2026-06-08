@@ -400,6 +400,13 @@ def cmd_config(args) -> int:
         default=cfg.get("attribution_execution_mode", "local"),
     ).execute()
 
+    openrouter_attribution_concurrency = inquirer.text(
+        message="OpenRouter attribution concurrency [1-32]:",
+        default=str(cfg.get("nlp_openrouter_attribution_concurrency", 4)),
+        validate=_RangeValidator(min_val=1, max_val=32),
+        filter=lambda x: int(x.strip()),
+    ).execute()
+
     console.print("\n[bold cyan]── Text Preprocessing ──[/bold cyan]")
 
     apostrophe_mode_choices = [
@@ -624,6 +631,7 @@ def cmd_config(args) -> int:
     tbl.add_row("NLP roster model", nlp_roster_model or f"(same as NLP model: {nlp_model})")
     tbl.add_row("NLP execution mode", nlp_execution_mode)
     tbl.add_row("Attribution execution mode", attribution_execution_mode)
+    tbl.add_row("OpenRouter concurrency", str(openrouter_attribution_concurrency))
     tbl.add_row("Apostrophe mode", apostrophe_mode)
     tbl.add_row("Credits chapter", "on" if credits_enabled else "off")
     tbl.add_row("Post-processing", "on" if post_processing["enabled"] else "off")
@@ -663,6 +671,7 @@ def cmd_config(args) -> int:
         "nlp_roster_model": nlp_roster_model,
         "nlp_execution_mode": nlp_execution_mode,
         "attribution_execution_mode": attribution_execution_mode,
+        "nlp_openrouter_attribution_concurrency": int(openrouter_attribution_concurrency),
         "apostrophe_mode": apostrophe_mode,
         "credits_enabled": credits_enabled,
         "credits_acknowledgements": credits_acknowledgements,

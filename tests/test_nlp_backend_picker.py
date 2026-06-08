@@ -140,3 +140,13 @@ class TestStepSummaryAttribution:
         }
         result = _step_summary_attribution(state, self._make_config())
         assert result == "Anthropic · claude-sonnet-4-6"
+
+    def test_openrouter_shows_concurrency(self):
+        from kentui.cli.add import _step_summary_attribution
+        state = {
+            "job_attribution_provider": "openrouter",
+            "job_attribution_model": "openai/gpt-4.1-mini",
+            "job_openrouter_attribution_concurrency": 8,
+        }
+        result = _step_summary_attribution(state, self._make_config())
+        assert result == "Openrouter · gpt-4.1-mini · x8"

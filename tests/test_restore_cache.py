@@ -546,6 +546,7 @@ class TestPrepareMultiVoiceRestore:
             "job_nlp_model": "gpt-4.1-mini",
             "job_attribution_provider": "anthropic",
             "job_attribution_model": "claude-sonnet-4",
+            "job_openrouter_attribution_concurrency": 11,
         }
         monkeypatch.setattr(
             "kentui.cli.add._prompt_restore_from_cache",
@@ -575,6 +576,7 @@ class TestPrepareMultiVoiceRestore:
         assert mock_run_attribution.call_args.kwargs["nlp_provider"] == "litellm"
         assert mock_run_attribution.call_args.kwargs["attribution_provider"] == "anthropic"
         assert mock_run_attribution.call_args.kwargs["attribution_model"] == "claude-sonnet-4"
+        assert mock_run_attribution.call_args.kwargs["openrouter_attribution_concurrency"] == 11
 
     def test_run_fresh_disables_later_full_analysis_cache_read(
         self, job_kwargs, book_path, app_config, tmp_path, monkeypatch

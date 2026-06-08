@@ -24,6 +24,10 @@ def init_confirmation_state(book_path: Path, app_config, profile: dict[str, Any]
         "job_attribution_provider": profile.get("job_attribution_provider"),
         "job_attribution_model": profile.get("job_attribution_model"),
         "job_attribution_execution_mode": profile.get("job_attribution_execution_mode"),
+        "job_openrouter_attribution_concurrency": profile.get(
+            "job_openrouter_attribution_concurrency",
+            getattr(app_config, "nlp_openrouter_attribution_concurrency", 4),
+        ),
         "tts_execution_mode": profile.get("tts_execution_mode", "local"),
         "chapter_selection": {
             "preset": profile.get("chapter_preset", app_config.default_chapter_preset),
@@ -62,6 +66,7 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
         "job_attribution_provider",
         "job_attribution_model",
         "job_attribution_execution_mode",
+        "job_openrouter_attribution_concurrency",
         "tts_execution_mode",
     ):
         if state.get(key) is not None:
@@ -142,6 +147,7 @@ def set_attribution_config(
     provider: str | None,
     model: str | None,
     execution_mode: str | None,
+    openrouter_concurrency: int | None = None,
 ) -> dict[str, Any]:
     update = dict(state)
     if provider is not None:
@@ -150,6 +156,8 @@ def set_attribution_config(
         update["job_attribution_model"] = model
     if execution_mode is not None:
         update["job_attribution_execution_mode"] = execution_mode
+    if openrouter_concurrency is not None:
+        update["job_openrouter_attribution_concurrency"] = openrouter_concurrency
     return update
 
 
@@ -178,6 +186,7 @@ def build_job_kwargs_from_state(state: dict[str, Any]) -> dict[str, Any]:
         ("job_character_discovery_method", "job_character_discovery_method"),
         ("job_attribution_provider", "job_attribution_provider"),
         ("job_attribution_model", "job_attribution_model"),
+        ("job_openrouter_attribution_concurrency", "job_openrouter_attribution_concurrency"),
         ("voice_assignment_mode", "voice_assignment_mode"),
         ("simple_male_voice", "simple_male_voice"),
         ("simple_female_voice", "simple_female_voice"),

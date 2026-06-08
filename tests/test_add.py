@@ -51,6 +51,36 @@ class TestLoadConfig:
         mock_load.assert_called_once_with("myconfig")
 
 
+class TestAttributionConcurrencyState:
+    def test_state_defaults_to_config_openrouter_concurrency(self, fake_epub):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state
+
+        app_config = AppConfig(nlp_openrouter_attribution_concurrency=9)
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        assert state["job_openrouter_attribution_concurrency"] == 9
+
+    def test_profile_openrouter_concurrency_round_trips_to_job_kwargs(self, fake_epub):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import (
+            build_job_kwargs_from_state,
+            confirmation_state_to_profile,
+            init_confirmation_state,
+        )
+
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(),
+            {"job_openrouter_attribution_concurrency": 12},
+        )
+        profile = confirmation_state_to_profile(state)
+        kwargs = build_job_kwargs_from_state(state)
+
+        assert profile["job_openrouter_attribution_concurrency"] == 12
+        assert kwargs["job_openrouter_attribution_concurrency"] == 12
+
+
 # ---------------------------------------------------------------------------
 # _build_processing_config
 # ---------------------------------------------------------------------------
