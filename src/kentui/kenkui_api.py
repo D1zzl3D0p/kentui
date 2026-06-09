@@ -7,6 +7,7 @@ the UI package and the reusable library core.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 import kenkui as _kenkui
@@ -72,10 +73,19 @@ _EXPORTS = frozenset(
         "set_voice_pool_enabled",
         "slugify",
         "suggest_cast",
+        "supported_ebook_extensions",
     }
 )
 
 __all__ = sorted(_EXPORTS)
+
+
+@lru_cache(maxsize=1)
+def supported_ebook_extensions() -> frozenset[str]:
+    """Return the ebook extensions registered by upstream kenkui readers."""
+    from kenkui.readers import Registry
+
+    return frozenset(Registry.supported_extensions())
 
 
 def __getattr__(name: str) -> Any:

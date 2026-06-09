@@ -560,3 +560,37 @@ class TestCmdAddHeadless:
             result = cmd_add(args)
 
         assert result == 1
+
+
+class TestCmdAddFileTypeValidation:
+    def test_unsupported_filetype_returns_clear_error(self, tmp_path):
+        from kentui.cli.add import cmd_add
+
+        book = tmp_path / "notes.txt"
+        book.write_text("plain text", encoding="utf-8")
+        args = Namespace(config=None, output=None, apostrophe_mode=None, book=book)
+
+        with patch("kentui.cli.add.console.print") as mock_print:
+            result = cmd_add(args)
+
+        assert result == 1
+        rendered = " ".join(str(call.args[0]) for call in mock_print.call_args_list)
+        assert "unsupported filetype" in rendered
+        assert ".txt" in rendered
+
+    def test_pdf_passes_filetype_validation(self, tmp_path, default_app_config):
+        from kentui.cli.add import cmd_add
+
+        book = tmp_path / "manual.pdf"
+        book.write_bytes(b"%PDF-1.4\n%fake")
+        args = Namespace(config=None, output=None, apostrophe_mode=None, book=book)
+
+        with (
+            patch("kentui.cli.add._load_config", return_value=default_app_config),
+            patch("kentui.cli.add._run_step_wizard", return_value={"narration_mode": "single"}),
+            patch("kentui.cli.add._build_processing_config", return_value=object()),
+            patch("kentui.cli.add._run_job_with_progress", return_value=0),
+        ):
+            result = cmd_add(args)
+
+        assert result == 0

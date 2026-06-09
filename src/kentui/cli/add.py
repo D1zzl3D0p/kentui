@@ -2787,12 +2787,19 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
 
 def cmd_add(args) -> int:
     """Handle ebook conversion from the public bare-book command."""
+    from .. import kenkui_api as kenkui
+
     book_path: Path = args.book
+    supported_extensions = kenkui.supported_ebook_extensions()
     if not book_path.exists():
         console.print(f"[red]Error: file not found: {book_path}[/red]")
         return 1
-    if book_path.suffix.lower() not in {".epub", ".mobi", ".fb2", ".azw", ".azw3", ".azw4"}:
-        console.print(f"[red]Error: unrecognised ebook format: {book_path.suffix}[/red]")
+
+    if book_path.suffix.lower() not in supported_extensions:
+        suffix = book_path.suffix or "(no extension)"
+        supported = ", ".join(sorted(supported_extensions))
+        console.print(f"[red]Error: unsupported filetype: {suffix}[/red]")
+        console.print(f"[dim]Supported ebook formats: {supported}[/dim]")
         return 1
 
     try:

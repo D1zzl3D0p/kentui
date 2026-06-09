@@ -110,6 +110,14 @@ def test_kenkui_api_reports_missing_upstream_export_lazily(monkeypatch):
     assert "compatible kenkui version" in message
 
 
+def test_supported_ebook_extensions_match_upstream_registry():
+    from kentui import kenkui_api
+    from kenkui.readers import Registry
+
+    assert kenkui_api.supported_ebook_extensions() == frozenset(Registry.supported_extensions())
+    assert ".pdf" in kenkui_api.supported_ebook_extensions()
+
+
 def test_generate_uses_shared_processing_config_builder(tmp_path, monkeypatch):
     from kentui.cli import steps
     from kentui.cli import job_config

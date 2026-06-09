@@ -29,8 +29,6 @@ import argparse
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 45365
 
-EBOOK_EXTENSIONS = {".epub", ".mobi", ".fb2", ".azw", ".azw3", ".azw4"}
-
 
 # ---------------------------------------------------------------------------
 # Argument parser
@@ -163,13 +161,19 @@ def _is_bare_book_invocation() -> bool:
         "attribute",
         "generate",
     }
+    skip_next_value = False
+
     for arg in sys.argv[1:]:
+        if skip_next_value:
+            skip_next_value = False
+            continue
         if arg.startswith("-"):
+            if arg in {"-c", "--config", "-o", "--output", "--log-file"}:
+                skip_next_value = True
             continue
         if arg in command_names:
             return False
-        if Path(arg).suffix.lower() in EBOOK_EXTENSIONS:
-            return True
+        return True
     return False
 
 

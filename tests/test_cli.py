@@ -7,8 +7,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-EBOOK_EXTENSIONS = {".epub", ".mobi", ".fb2", ".azw", ".azw3", ".azw4"}
-
 _PROJECT_ROOT = Path(__file__).parent.parent
 _SRC_DIR = _PROJECT_ROOT / "src"
 
@@ -97,9 +95,12 @@ class TestHelpAndVersion:
 
 class TestEbookExtensions:
     def test_ebook_extension_set(self):
-        from kentui.__main__ import EBOOK_EXTENSIONS
-        assert ".epub" in EBOOK_EXTENSIONS
-        assert ".mobi" in EBOOK_EXTENSIONS
+        from kentui import kenkui_api
+
+        ebook_extensions = kenkui_api.supported_ebook_extensions()
+        assert ".epub" in ebook_extensions
+        assert ".mobi" in ebook_extensions
+        assert ".pdf" in ebook_extensions
 
     def test_bare_epub_detected_as_book_invocation(self):
         import sys
@@ -107,6 +108,14 @@ class TestEbookExtensions:
         from kentui.__main__ import _is_bare_book_invocation
 
         with patch.object(sys, "argv", ["kentui", "book.epub"]):
+            assert _is_bare_book_invocation() is True
+
+    def test_bare_pdf_detected_as_book_invocation(self):
+        import sys
+        from unittest.mock import patch
+        from kentui.__main__ import _is_bare_book_invocation
+
+        with patch.object(sys, "argv", ["kentui", "book.pdf"]):
             assert _is_bare_book_invocation() is True
 
     def test_bare_epub_detected_after_config_flag(self):
@@ -117,6 +126,14 @@ class TestEbookExtensions:
         with patch.object(sys, "argv", ["kentui", "-c", "fast", "book.epub"]):
             assert _is_bare_book_invocation() is True
 
+    def test_bare_pdf_detected_after_config_flag(self):
+        import sys
+        from unittest.mock import patch
+        from kentui.__main__ import _is_bare_book_invocation
+
+        with patch.object(sys, "argv", ["kentui", "-c", "fast", "book.pdf"]):
+            assert _is_bare_book_invocation() is True
+
     def test_subcommand_not_detected_as_book_invocation(self):
         import sys
         from unittest.mock import patch
@@ -125,10 +142,10 @@ class TestEbookExtensions:
         with patch.object(sys, "argv", ["kentui", "add", "book.epub"]):
             assert _is_bare_book_invocation() is False
 
-    def test_txt_file_not_detected_as_book(self):
+    def test_txt_file_detected_as_book_invocation(self):
         import sys
         from unittest.mock import patch
         from kentui.__main__ import _is_bare_book_invocation
 
         with patch.object(sys, "argv", ["kentui", "notes.txt"]):
-            assert _is_bare_book_invocation() is False
+            assert _is_bare_book_invocation() is True
