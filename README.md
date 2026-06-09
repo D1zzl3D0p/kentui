@@ -49,7 +49,7 @@ uv tool install kentui
 pipx install kentui
 ```
 
-Compiled voices (~440 MB) are downloaded automatically the first time you run a
+Compiled voices (~36 MB) are downloaded automatically the first time you run a
 conversion. Voice and cache maintenance live in `kentui system`.
 
 ### Run
@@ -124,7 +124,7 @@ The default. One voice narrates everything.
 
 kenkui uses an NLP pipeline to identify characters and assigns each a distinct voice. The narrator gets its own voice too.
 
-Two NLP backends are available: **Ollama** (local, default) and **cloud providers** (Anthropic, OpenAI, Google).
+Two NLP backend families are available: **Ollama** (local, default) and **cloud providers** (Anthropic, OpenAI, Google, OpenRouter, or LiteLLM).
 
 #### Ollama (default)
 
@@ -133,7 +133,7 @@ Two NLP backends are available: **Ollama** (local, default) and **cloud provider
 - NLP model pulled (default: `llama3.2`) — `ollama pull llama3.2`
 - spaCy model — downloaded automatically if missing
 
-#### Cloud providers (Anthropic, OpenAI, Google)
+#### Cloud providers
 
 Run `kentui config` and answer yes to "Configure a cloud NLP provider API key?" to set up credentials.
 
@@ -144,6 +144,8 @@ Run `kentui config` and answer yes to "Configure a cloud NLP provider API key?" 
 | `anthropic` | `claude-sonnet-4-6` |
 | `openai` | `gpt-4o` |
 | `google` | `gemini/gemini-2.0-flash` |
+| `openrouter` | `anthropic/claude-sonnet-4-6` |
+| `litellm` | `anthropic/claude-sonnet-4-6` |
 
 **How voice assignment works:**
 
@@ -189,12 +191,14 @@ Voices come in three tiers:
 | Tier | Source | Auth required? |
 |------|--------|---------------|
 | **Compiled** | Downloaded from HuggingFace on first run | No |
-| **Built-in** | 8 pocket-tts defaults | No |
-| **Custom** | `.wav` files (user-provided or fetched) | Yes (HuggingFace) |
+| **Built-in** | Pocket TTS defaults bundled by kenkui | No |
+| **Custom** | User-provided prompt sources compiled locally | No |
 
 **Built-in voices:**
 ```
-alba, marius, javert, jean, fantine, cosette, eponine, azelma
+alba, marius, javert, cosette, jean, fantine, eponine, azelma,
+anna, vera, charles, paul, george, mary, jane, michael, eve,
+bill_boerst, caro_davy, peter_yearsley, stuart_bell
 ```
 
 ### Voice manager
@@ -272,7 +276,7 @@ EPUB, MOBI/AZW/AZW3/AZW4, and FB2.
 M4B, with chapters, metadata, and embedded covers.
 
 **Do I need Ollama for multi-voice?**
-No. You can use Ollama (local) or Anthropic, OpenAI, or Google. Run `kentui config` to set up a cloud provider.
+No. You can use Ollama locally or a cloud provider such as Anthropic, OpenAI, Google, OpenRouter, or LiteLLM. Run `kentui config` to set up provider credentials and defaults.
 
 **Does it upload my books anywhere?**
 With the default Ollama backend: no. With a cloud NLP provider, the book text is sent to that provider's API for the character scan. Nothing else is uploaded.
