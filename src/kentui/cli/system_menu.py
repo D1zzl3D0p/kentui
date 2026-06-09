@@ -67,9 +67,11 @@ def _voices_summary() -> str:
     """
     try:
         from .. import kenkui_api as kenkui
+        from .voice_metadata import voice_excluded
+
         voices = kenkui.list_voices()
         total = len(voices)
-        excluded = sum(1 for v in voices if v.excluded)
+        excluded = sum(1 for v in voices if voice_excluded(v))
         return f"({total} voices · {excluded} excluded)"
     except Exception:
         return "(unavailable)"

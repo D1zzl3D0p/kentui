@@ -49,11 +49,8 @@ uv tool install kentui
 pipx install kentui
 ```
 
-Compiled voices (~440 MB) are downloaded automatically on first run. To download them ahead of time:
-
-```bash
-kentui voices download
-```
+Compiled voices (~440 MB) are downloaded automatically the first time you run a
+conversion. Voice and cache maintenance live in `kentui system`.
 
 ### Run
 
@@ -106,23 +103,14 @@ kentui book.epub -c my-config.toml
 
 Exits 0 on success, 1 on failure.
 
-### `kentui add`
+### System manager
 
 ```bash
-# Interactive wizard
-kentui add book.epub
-
-# Headless
-kentui add book.epub -c my-config.toml
+kentui system
 ```
 
-### Pipeline step commands
-
-```bash
-kentui parse book.epub       # Stage 1-2 NLP: entity scan + character clustering
-kentui attribute book.epub   # Stage 3-4 NLP: speaker attribution
-kentui generate book.epub    # TTS + stitch (requires prior NLP cache)
-```
+Opens the maintenance hub for voice and cache management. This keeps the public
+CLI small while preserving advanced workflows inside the app.
 
 ---
 
@@ -212,38 +200,11 @@ alba, marius, javert, jean, fantine, cosette, eponine, azelma
 ### Voice manager
 
 ```bash
-kentui voices
+kentui system
 ```
 
-Launches an interactive voice manager: browse, audition, manage the exclusion pool, and look up the character cast for a completed multi-voice book.
-
-### Voice commands
-
-```bash
-# List voices (with optional filters)
-kentui voices list
-kentui voices list --gender Female
-kentui voices list --accent Scottish
-kentui voices list --source compiled
-
-# Audition a voice
-kentui voices audition <voice>
-kentui voices audition <voice> --text "Your preview text here."
-
-# Download compiled voices
-kentui voices download
-kentui voices download --force
-
-# Fetch custom voices from HuggingFace
-kentui voices fetch --repo user/repo-name
-
-# Manage auto-assignment pool
-kentui voices exclude <voice>
-kentui voices include <voice>
-
-# Look up a book's character cast
-kentui voices cast <title>
-```
+Launches the interactive system manager. From there you can browse and audition
+voices, manage the exclusion pool, and inspect cache state.
 
 ---
 
@@ -339,4 +300,4 @@ Commercial use is permitted with attribution.
 
 Licensed under [Creative Commons Attribution-NonCommercial 4.0 (CC BY-NC 4.0)](https://creativecommons.org/licenses/by-nc/4.0/).
 
-> **Note:** Compiled voices sourced from EARS (identifiable by `EARS` in the voice name via `kentui voices list`) **may not be used for commercial purposes**. If you are building a commercial product with kenkui, use only VCTK-sourced or built-in voices.
+> **Note:** Compiled voices sourced from EARS (identifiable by `EARS` in the voice name in the system voice manager) **may not be used for commercial purposes**. If you are building a commercial product with kenkui, use only VCTK-sourced or built-in voices.

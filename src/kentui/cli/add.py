@@ -1,8 +1,8 @@
-"""kentui add — interactive wizard and in-process job runner.
+"""Interactive wizard and in-process job runner for bare ebook conversion.
 
 Entry points
 ------------
-cmd_add(args)   kentui add book.epub [-c config]
+cmd_add(args)   kentui book.epub [-c config]
 
 Modes
 -----
@@ -116,30 +116,31 @@ def _load_config(args):
 def _build_voice_choices() -> list[dict]:
     """Return InquirerPy-compatible choice list for voice selection (local registry)."""
     from .. import kenkui_api as kenkui
+    from .voice_metadata import voice_id, voice_label, voice_source_group
 
     choices: list[dict] = []
     voices = kenkui.list_voices()
 
     def _by_source(source: str):
-        return [v for v in voices if v.source == source]
+        return [v for v in voices if voice_source_group(v) == source]
 
     compiled = _by_source("compiled")
     if compiled:
         choices.append({"name": "── Compiled voices ──────────────────────", "value": "__sep__", "disabled": True})
         for v in compiled:
-            choices.append({"name": getattr(v, "display_label", v.name), "value": v.name})
+            choices.append({"name": voice_label(v), "value": voice_id(v)})
 
     builtins = _by_source("builtin")
     if builtins:
         choices.append({"name": "── Built-in voices ──────────────────────", "value": "__sep__", "disabled": True})
         for v in builtins:
-            choices.append({"name": getattr(v, "display_label", v.name), "value": v.name})
+            choices.append({"name": voice_label(v), "value": voice_id(v)})
 
-    uncompiled = _by_source("uncompiled")
-    if uncompiled:
+    custom = _by_source("custom")
+    if custom:
         choices.append({"name": "── Custom voices ────────────────────────", "value": "__sep__", "disabled": True})
-        for v in uncompiled:
-            choices.append({"name": getattr(v, "display_label", v.name), "value": v.name})
+        for v in custom:
+            choices.append({"name": voice_label(v), "value": voice_id(v)})
 
     choices.append({"name": "Custom path or hf:// URL…", "value": "__custom__"})
     return choices
@@ -386,6 +387,9 @@ def _run_full_analysis(
     attribution_provider: str | None = None,
     attribution_model: str | None = None,
     openrouter_attribution_concurrency: int | None = None,
+    attribution_max_quotes_per_call: int | None = None,
+    attribution_review_confidence: bool | None = None,
+    review_model: str | None = None,
     discovery_method: str | None = None,
     use_cache: bool = True,
 ) -> "tuple[object | None, Path | None]":
@@ -402,7 +406,11 @@ def _run_full_analysis(
     get_cached_result = kenkui.get_cached_nlp_result
 
     cache_provider = attribution_provider or nlp_provider
-    _use_cache = use_cache
+    _use_cache = use_cache and not (
+        (attribution_max_quotes_per_call or 0) > 0
+        or bool(attribution_review_confidence)
+        or bool((review_model or "").strip())
+    )
 
     cache_file = attribution_cache_path(book_path, cache_provider)
     if _use_cache and cache_file.exists():
@@ -446,6 +454,9 @@ def _run_full_analysis(
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
                 openrouter_attribution_concurrency=openrouter_attribution_concurrency,
+                attribution_max_quotes_per_call=attribution_max_quotes_per_call,
+                attribution_review_confidence=attribution_review_confidence,
+                review_model=review_model,
                 use_cache=_use_cache,
                 extraction_progress_callback=lambda pct, msg: prog.update(
                     extract_task,
@@ -491,6 +502,9 @@ def _run_attribution_only(
     attribution_provider: str | None = None,
     attribution_model: str | None = None,
     openrouter_attribution_concurrency: int | None = None,
+    attribution_max_quotes_per_call: int | None = None,
+    attribution_review_confidence: bool | None = None,
+    review_model: str | None = None,
 ) -> "tuple[object | None, Path | None]":
     """Run quote attribution using a previously discovered roster."""
     import time
@@ -527,6 +541,9 @@ def _run_attribution_only(
                 attribution_provider=attribution_provider,
                 attribution_model=attribution_model,
                 openrouter_attribution_concurrency=openrouter_attribution_concurrency,
+                attribution_max_quotes_per_call=attribution_max_quotes_per_call,
+                attribution_review_confidence=attribution_review_confidence,
+                review_model=review_model,
                 progress_callback=lambda pct, msg: prog.update(
                     attrib_task,
                     completed=pct,
@@ -621,7 +638,11 @@ def _find_all_caches(book_path: Path) -> list:
     return roster_entries + attribution_entries
 
 
-def _prompt_restore_from_cache(book_path: Path) -> CacheRestoreDecision:
+def _prompt_restore_from_cache(
+    book_path: Path,
+    *,
+    allow_attribution_restore: bool = True,
+) -> CacheRestoreDecision:
     """Show an InquirerPy picker to restore NLP data from cache or run fresh.
 
     Returns one of:
@@ -640,7 +661,9 @@ def _prompt_restore_from_cache(book_path: Path) -> CacheRestoreDecision:
     get_cached_result = kenkui.get_cached_nlp_result
 
     roster_entries = [e for e in entries if e[0] == "roster"]
-    attribution_entries = [e for e in entries if e[0] == "attribution"]
+    attribution_entries = [
+        e for e in entries if e[0] == "attribution" and allow_attribution_restore
+    ]
 
     choices: list = []
 
@@ -1175,9 +1198,10 @@ def _prompt_simple_voice_assignment(characters, narrator_voice: str) -> dict[str
 def _prompt_simple_voice_pair(narrator_voice: str, defaults: dict | None = None) -> tuple[str, str]:
     """Prompt for the two simple-mode character voices before roster discovery."""
     from .. import kenkui_api as kenkui
+    from .voice_metadata import voice_id
 
-    male_voices = [v.name for v in kenkui.list_voices(gender="Male")]
-    female_voices = [v.name for v in kenkui.list_voices(gender="Female")]
+    male_voices = [voice_id(v) for v in kenkui.list_voices(gender="Male")]
+    female_voices = [voice_id(v) for v in kenkui.list_voices(gender="Female")]
 
     male_pool = [v for v in male_voices if v != narrator_voice] or male_voices
     female_pool = [v for v in female_voices if v != narrator_voice] or female_voices
@@ -1330,7 +1354,12 @@ def _prompt_quality_overrides(app_config) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _init_state_from_profile(book_path, app_config, profile: dict) -> dict:
+def _init_state_from_profile(
+    book_path,
+    app_config,
+    profile: dict,
+    cli_overrides: dict[str, str] | None = None,
+) -> dict:
     """Build initial wizard state from last profile, falling back to app_config defaults."""
     from .state import init_confirmation_state
     _VALID_EXEC = {"local", "modal"}
@@ -1339,7 +1368,7 @@ def _init_state_from_profile(book_path, app_config, profile: dict) -> dict:
         "job_nlp_execution_mode": profile.get("job_nlp_execution_mode") if profile.get("job_nlp_execution_mode") in _VALID_EXEC else None,
         "job_attribution_execution_mode": profile.get("job_attribution_execution_mode") if profile.get("job_attribution_execution_mode") in _VALID_EXEC else None,
     }
-    return init_confirmation_state(book_path, app_config, profile)
+    return init_confirmation_state(book_path, app_config, profile, cli_overrides=cli_overrides)
 
 
 def _state_to_profile(state: dict) -> dict:
@@ -1368,7 +1397,9 @@ def _submenu_chapters(state: dict, app_config) -> dict:
         book_path = state["_book_path"]
         try:
             chapter_selection = _prompt_chapter_preset_and_selection(book_path)
-            state = {**state, "chapter_selection": chapter_selection}
+            sources = dict(state.get("_sources") or {})
+            sources["chapter_preset"] = "this job"
+            state = {**state, "chapter_selection": chapter_selection, "_sources": sources}
         except (KeyboardInterrupt, EOFError):
             raise
         except Exception as exc:
@@ -1378,11 +1409,13 @@ def _submenu_chapters(state: dict, app_config) -> dict:
 
 def _edit_narrator_voice(state: dict, app_config) -> dict:
     """Prompt for the job's narrator/fallback voice and update state."""
+    from .state import set_job_value
+
     voice = _prompt_voice(
         default=state.get("voice", app_config.default_voice),
         message="Select narrator / fallback voice:",
     )
-    new_state = {**state, "voice": voice}
+    new_state = set_job_value(state, "voice", voice)
     if state.get("narration_mode") == "multi":
         speaker_voices = dict(state.get("speaker_voices") or {})
         speaker_voices["NARRATOR"] = voice
@@ -1418,10 +1451,11 @@ def _prompt_nlp_model(provider: str, current_model: str) -> str:
                 choices = [{"name": m, "value": m} for m in raw_models]
                 choices.append({"name": "Enter model name manually…", "value": "__custom__"})
                 default = current_model if current_model in raw_models else raw_models[0]
-                selected = _wizard_execute(inquirer.select(
+                selected = _wizard_execute(inquirer.fuzzy(
                     message="Ollama model:",
                     choices=choices,
                     default=default,
+                    instruction="(type to filter, Enter to select)",
                 ))
                 if selected == "__custom__":
                     return _wizard_execute(inquirer.text(
@@ -1438,15 +1472,21 @@ def _prompt_nlp_model(provider: str, current_model: str) -> str:
 
     creds = kenkui.load_provider_credentials()
     api_key = creds.get(provider).api_key if provider in creds else ""
-    choices = model_choices(provider, api_key)
+    require_strict_json_schema = _prompt_openrouter_strict_json_filter(provider)
+    choices = model_choices(
+        provider,
+        api_key,
+        require_strict_json_schema=require_strict_json_schema,
+    )
     choices.append({"name": "Custom model ID…", "value": "__custom__"})
 
     known = [choice["value"] for choice in choices]
     default_choice = current_model if current_model in known else (known[0] if known else current_model)
-    selected = _wizard_execute(inquirer.select(
+    selected = _wizard_execute(inquirer.fuzzy(
         message=f"Model for {provider}:",
         choices=choices,
         default=default_choice,
+        instruction="(type to filter, Enter to select)",
     ))
 
     if selected == "__custom__":
@@ -1456,6 +1496,19 @@ def _prompt_nlp_model(provider: str, current_model: str) -> str:
         )).strip() or current_model
 
     return selected
+
+
+def _prompt_openrouter_strict_json_filter(provider: str) -> bool:
+    """Ask whether OpenRouter model discovery should require strict JSON support."""
+    if provider != "openrouter":
+        return False
+
+    from InquirerPy import inquirer
+
+    return bool(_wizard_execute(inquirer.confirm(
+        message="Only show OpenRouter models with strict JSON schema support?",
+        default=False,
+    )))
 
 
 def _prompt_nlp_provider(app_config) -> tuple[str, str]:
@@ -1544,6 +1597,51 @@ def _prompt_openrouter_attribution_concurrency(app_config, current_value: int | 
         filter=lambda x: int(x.strip()),
     ))
     return int(value)
+
+
+def _prompt_attribution_max_quotes_per_call(app_config, current_value: int | None = None) -> int:
+    from InquirerPy import inquirer
+
+    default_value = (
+        current_value
+        if current_value is not None
+        else getattr(app_config, "nlp_attribution_max_quotes_per_call", 0)
+    )
+    value = _wizard_execute(inquirer.text(
+        message="Max quotes per attribution call [0 = disabled]:",
+        default=str(default_value),
+        validate=_RangeValidator(min_val=0),
+        filter=lambda x: int(x.strip()),
+    ))
+    return int(value)
+
+
+def _prompt_attribution_review_confidence(app_config, current_value: bool | None = None) -> bool:
+    from InquirerPy import inquirer
+
+    default_value = (
+        bool(current_value)
+        if current_value is not None
+        else bool(getattr(app_config, "nlp_attribution_review_confidence", False))
+    )
+    return bool(_wizard_execute(inquirer.confirm(
+        message="Request/preserve confidence in attribution review schema?",
+        default=default_value,
+    )))
+
+
+def _prompt_attribution_review_model(app_config, current_value: str | None = None) -> str:
+    from InquirerPy import inquirer
+
+    default_value = (
+        current_value
+        if current_value is not None
+        else getattr(app_config, "nlp_review_model", "")
+    )
+    return _wizard_execute(inquirer.text(
+        message="Attribution review model (blank disables resolver review):",
+        default=default_value or "",
+    )).strip()
 
 
 def _setup_multi_voice(state: dict, app_config) -> dict:
@@ -1672,6 +1770,44 @@ def _setup_chapter_voice(state: dict) -> dict:
 
     chapter_voices = _prompt_chapter_voices(chapters, default_voice=voice)
     return apply_chapter_voice_setup(state, chapter_voices)
+
+
+def _step_narration(state: dict, app_config) -> dict:
+    """Narration mode menu: pick single, chapter, or multi-voice once."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice, Separator
+
+    while True:
+        mode = state.get("narration_mode", "single")
+        action = _wizard_execute(inquirer.select(
+            message="Narration",
+            choices=[
+                Choice("single", "  Single narrator"),
+                Choice("chapter", "  Chapter voice"),
+                Choice("multi", "  Multi-voice"),
+                Separator("────────────────────────────────────────────"),
+                Choice("back", "  ← Back"),
+            ],
+            default=mode,
+        ))
+        if action == "back" or action is None:
+            return state
+        if action == "single":
+            return {
+                **state,
+                "narration_mode": "single",
+                "speaker_voices": {},
+                "chapter_voices": {},
+            }
+        if action == "chapter":
+            return _setup_chapter_voice(
+                {**state, "narration_mode": "chapter", "speaker_voices": {}}
+            )
+        if action == "multi":
+            return _step_voices(
+                {**state, "narration_mode": "multi", "chapter_voices": {}},
+                app_config,
+            )
 
 
 def _submenu_tts_quality(state: dict, app_config) -> dict:
@@ -1888,12 +2024,13 @@ def _submenu_text_preprocessing(state: dict, app_config) -> dict:
 def _submenu_output_location(state: dict, app_config) -> dict:
     """Set per-job output directory."""
     from InquirerPy import inquirer
-    from .state import reset_output_location
+    from .state import reset_output_location, set_job_value, state_source
 
     current = state.get("output_dir") or str(Path(state["_book_path"]).parent)
+    source = state_source(state, "output_dir", "fallback")
 
     action = _wizard_execute(inquirer.select(
-        message=f"Output Location  [{current}]",
+        message=f"Output Location  [{current} · {source}]",
         choices=[
             {"name": f"Keep current ({current})", "value": "keep"},
             {"name": "Edit output directory…", "value": "edit"},
@@ -1909,7 +2046,7 @@ def _submenu_output_location(state: dict, app_config) -> dict:
             default=current,
         )).strip()
         if new_dir:
-            state = {**state, "output_dir": new_dir}
+            state = set_job_value(state, "output_dir", new_dir)
         else:
             state = reset_output_location(state, app_config)
     return state
@@ -2075,6 +2212,15 @@ def _step_attribution(state: dict, app_config) -> dict:
         "nlp_openrouter_attribution_concurrency",
         4,
     )
+    current_max_quotes = state.get("job_attribution_max_quotes_per_call")
+    if current_max_quotes is None:
+        current_max_quotes = getattr(app_config, "nlp_attribution_max_quotes_per_call", 0)
+    current_review_confidence = state.get("job_attribution_review_confidence")
+    if current_review_confidence is None:
+        current_review_confidence = getattr(app_config, "nlp_attribution_review_confidence", False)
+    current_review_model = state.get("job_attribution_review_model")
+    if current_review_model is None:
+        current_review_model = getattr(app_config, "nlp_review_model", "")
     attr_provider = (
         state.get("job_attribution_provider")
         or state.get("job_nlp_provider")
@@ -2091,6 +2237,9 @@ def _step_attribution(state: dict, app_config) -> dict:
     concurrency = current_concurrency
     if provider == "openrouter":
         concurrency = _prompt_openrouter_attribution_concurrency(app_config, current_concurrency)
+    max_quotes = _prompt_attribution_max_quotes_per_call(app_config, current_max_quotes)
+    review_confidence = _prompt_attribution_review_confidence(app_config, current_review_confidence)
+    review_model = _prompt_attribution_review_model(app_config, current_review_model)
 
     return set_attribution_config(
         state,
@@ -2098,6 +2247,9 @@ def _step_attribution(state: dict, app_config) -> dict:
         model=model,
         execution_mode=execution_mode,
         openrouter_concurrency=concurrency,
+        max_quotes_per_call=max_quotes,
+        review_confidence=review_confidence,
+        review_model=review_model,
     )
 
 
@@ -2179,6 +2331,31 @@ def _step_summary_characters(state: dict, app_config) -> str:
     return f"{method} · {backend_label} · {model}"
 
 
+def _advanced_attribution_settings(
+    source: dict,
+    app_config=None,
+) -> tuple[int, bool, str]:
+    max_quotes = source.get("job_attribution_max_quotes_per_call")
+    if max_quotes is None and app_config is not None:
+        max_quotes = getattr(app_config, "nlp_attribution_max_quotes_per_call", 0)
+    review_confidence = source.get("job_attribution_review_confidence")
+    if review_confidence is None and app_config is not None:
+        review_confidence = getattr(app_config, "nlp_attribution_review_confidence", False)
+    review_model = source.get("job_attribution_review_model")
+    if review_model is None and app_config is not None:
+        review_model = getattr(app_config, "nlp_review_model", "")
+    try:
+        resolved_max_quotes = int(max_quotes or 0)
+    except (TypeError, ValueError):
+        resolved_max_quotes = 0
+    return resolved_max_quotes, bool(review_confidence), str(review_model or "").strip()
+
+
+def _has_advanced_attribution_settings(source: dict, app_config=None) -> bool:
+    max_quotes, review_confidence, review_model = _advanced_attribution_settings(source, app_config)
+    return max_quotes > 0 or review_confidence or bool(review_model)
+
+
 def _step_summary_attribution(state: dict, app_config) -> str:
     provider = (
         state.get("job_attribution_provider")
@@ -2192,14 +2369,22 @@ def _step_summary_attribution(state: dict, app_config) -> str:
     ).split("/")[-1]
     exec_mode = state.get("job_attribution_execution_mode") or "local"
     backend_label = f"Ollama ({exec_mode})" if provider == "ollama" else provider.capitalize()
+    parts = [backend_label, model]
     if provider == "openrouter":
         concurrency = state.get("job_openrouter_attribution_concurrency") or getattr(
             app_config,
             "nlp_openrouter_attribution_concurrency",
             4,
         )
-        return f"{backend_label} · {model} · x{concurrency}"
-    return f"{backend_label} · {model}"
+        parts.append(f"x{concurrency}")
+    max_quotes, review_confidence, review_model = _advanced_attribution_settings(state, app_config)
+    if review_model:
+        parts.append(f"review {review_model.split('/')[-1]}")
+    if max_quotes > 0:
+        parts.append(f"cap {max_quotes}")
+    if review_confidence:
+        parts.append("confidence")
+    return " · ".join(parts)
 
 
 def _step_summary_generate(state: dict, app_config) -> str:
@@ -2209,51 +2394,56 @@ def _step_summary_generate(state: dict, app_config) -> str:
     return f"{tts_exec} · {bitrate} · temp {temp}"
 
 
-def _build_step_choices(state: dict, app_config, mode: str) -> list:
+def _build_step_choices(state: dict, app_config, mode: str | None = None) -> list:
     """Build InquirerPy select choices for the step overview screen."""
     from InquirerPy.base.control import Choice, Separator
+    from .state import state_source
 
     voice = state.get("voice", getattr(app_config, "default_voice", "alba"))
     series_slug = state.get("series_slug")
     series_manifest = state.get("_series_manifest")
     series_label = getattr(series_manifest, "name", None) or series_slug
+    narration_mode = state.get("narration_mode", "single")
+    output_dir = state.get("output_dir") or str(Path(state["_book_path"]).parent)
+    output_source = state_source(state, "output_dir", "fallback")
+    voice_source = state_source(state, "voice", "fallback")
+    chapter_source = state_source(state, "chapter_preset", "fallback")
 
     parse_summary = _step_summary_parse(state, app_config)
     gen_summary = _step_summary_generate(state, app_config)
-
-    if mode == "single":
-        choices = [
-            Choice("step_parse",    f"  [1] Parse        {parse_summary} →"),
-            Choice("step_voice",    f"  [2] Voice        {voice} →"),
-            Choice("step_generate", f"  [3] Generate     {gen_summary} →"),
-        ]
-    elif mode == "chapter":
-        chapter_voices = state.get("chapter_voices") or {}
-        voices_summary = f"{len(chapter_voices)} chapters assigned" if chapter_voices else "not configured"
-        choices = [
-            Choice("step_parse",    f"  [1] Parse        {parse_summary} →"),
-            Choice("step_voices",   f"  [2] Voices       {voices_summary} →"),
-            Choice("step_generate", f"  [3] Generate     {gen_summary} →"),
-        ]
-    else:  # multi
-        voices_summary = voice
+    chapter_voices = state.get("chapter_voices") or {}
+    if narration_mode == "chapter":
+        cast_summary = f"{len(chapter_voices)} chapters assigned" if chapter_voices else "not configured"
+    elif narration_mode == "multi":
+        assignment_mode = state.get("voice_assignment_mode", "advanced")
+        cast_summary = f"{voice} · {assignment_mode}"
         if series_label:
-            voices_summary += f" · series: {series_label}"
-        char_summary = _step_summary_characters(state, app_config)
-        attr_summary = _step_summary_attribution(state, app_config)
-        choices = [
-            Choice("step_parse",       f"  [1] Parse        {parse_summary} →"),
-            Choice("step_characters",  f"  [2] Characters   {char_summary} →"),
-            Choice("step_attribution", f"  [3] Attribution  {attr_summary} →"),
-            Choice("step_voices",      f"  [4] Voices       {voices_summary} →"),
-            Choice("step_generate",    f"  [5] Generate     {gen_summary} →"),
-        ]
+            cast_summary += f" · series: {series_label}"
+    else:
+        cast_summary = f"{voice} ({voice_source})"
 
-    choices += [
-        Separator("────────────────────────────────────────────"),
+    choices = [
         Choice("submit", "  Submit Job"),
-        Choice("cancel", "  Cancel"),
+        Separator("────────────────────────────────────────────"),
+        Choice("book_output", f"  Book & Output           {state['_book_path'].name} · {output_dir} ({output_source}) →"),
+        Choice("narration",   f"  Narration               {narration_mode} →"),
+        Choice("voices_cast", f"  Voices & Cast           {cast_summary} →"),
+        Choice("chapters",    f"  Chapters                {parse_summary} ({chapter_source}) →"),
+        Choice("generation",  f"  Generation & Audio      {gen_summary} →"),
     ]
+    if narration_mode == "multi":
+        choices.extend([
+            Choice("characters", f"  AI / NLP                {_step_summary_characters(state, app_config)} · {_step_summary_attribution(state, app_config)} →"),
+        ])
+    else:
+        choices.extend([
+            Choice("characters", "  AI / NLP                available for multi-voice →"),
+        ])
+    choices.extend([
+        Choice("system_voice_library", "  System / Voice Library  voices, cache, local library →"),
+        Separator("────────────────────────────────────────────"),
+        Choice("cancel", "  Cancel"),
+    ])
     return choices
 
 
@@ -2262,29 +2452,28 @@ def _build_step_choices(state: dict, app_config, mode: str) -> list:
 # ---------------------------------------------------------------------------
 
 
-def _run_step_wizard(book_path: Path, app_config) -> "dict | None":
-    """Mode-first, step-based wizard. Returns job kwargs or None if cancelled."""
+def _run_step_wizard(
+    book_path: Path,
+    app_config,
+    cli_overrides: dict[str, str] | None = None,
+) -> "dict | None":
+    """Grouped review hub. Returns job kwargs or None if cancelled."""
     from InquirerPy import inquirer
-    from InquirerPy.base.control import Choice
     from .add_profile import load_last_profile, save_last_profile
 
-    mode = _wizard_execute(inquirer.select(
-        message="Narration mode:",
-        choices=[
-            Choice("single",  "  Single narrator  — one voice reads everything"),
-            Choice("multi",   "  Multi-voice (NLP) — voice per character (scan runs before job)"),
-            Choice("chapter", "  Chapter-voice    — assign a voice per chapter"),
-        ],
-    ))
-
     profile = load_last_profile()
-    state = _init_state_from_profile(book_path, app_config, profile)
-    state["narration_mode"] = mode
+    state = _init_state_from_profile(
+        book_path,
+        app_config,
+        profile,
+        cli_overrides=cli_overrides,
+    )
 
     while True:
         action = _wizard_execute(inquirer.select(
             message=f"kentui — {book_path.name}",
-            choices=_build_step_choices(state, app_config, mode),
+            choices=_build_step_choices(state, app_config),
+            default="submit",
             max_height="70%",
         ))
 
@@ -2293,18 +2482,27 @@ def _run_step_wizard(book_path: Path, app_config) -> "dict | None":
             return _state_to_job_kwargs(state)
         elif action is None or action == "cancel":
             return None
-        elif action == "step_parse":
-            state = _step_parse(state, app_config)
-        elif action == "step_voice":
-            state = _step_voice(state, app_config)
-        elif action == "step_voices":
-            state = _step_voices(state, app_config)
-        elif action == "step_characters":
-            state = _step_characters(state, app_config)
-        elif action == "step_attribution":
-            state = _step_attribution(state, app_config)
-        elif action == "step_generate":
+        elif action == "book_output":
+            state = _submenu_output_location(state, app_config)
+        elif action == "narration":
+            state = _step_narration(state, app_config)
+        elif action == "voices_cast":
+            if state.get("narration_mode") == "single":
+                state = _step_voice(state, app_config)
+            else:
+                state = _step_voices(state, app_config)
+        elif action == "chapters":
+            state = _submenu_chapters(state, app_config)
+        elif action == "generation":
             state = _step_generate(state, app_config)
+        elif action == "characters":
+            if state.get("narration_mode") == "multi":
+                state = _step_characters(state, app_config)
+                state = _step_attribution(state, app_config)
+            else:
+                console.print("[dim]AI / NLP settings are used by multi-voice narration.[/dim]")
+        elif action == "system_voice_library":
+            _submenu_manage_voices(state, app_config)
 
 
 # ---------------------------------------------------------------------------
@@ -2421,6 +2619,16 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
         "nlp_openrouter_attribution_concurrency",
         4,
     )
+    attribution_max_quotes_per_call = job_kwargs.get("job_attribution_max_quotes_per_call")
+    if attribution_max_quotes_per_call is None:
+        attribution_max_quotes_per_call = getattr(app_config, "nlp_attribution_max_quotes_per_call", 0)
+    attribution_review_confidence = job_kwargs.get("job_attribution_review_confidence")
+    if attribution_review_confidence is None:
+        attribution_review_confidence = getattr(app_config, "nlp_attribution_review_confidence", False)
+    review_model = job_kwargs.get("job_attribution_review_model")
+    if review_model is None:
+        review_model = getattr(app_config, "nlp_review_model", "")
+    advanced_attribution_active = _has_advanced_attribution_settings(job_kwargs, app_config)
     series_slug = job_kwargs.get("series_slug")
     narrator_voice = job_kwargs.get("voice", "alba")
     voice_assignment_mode = job_kwargs.get("voice_assignment_mode")
@@ -2462,7 +2670,10 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
         }
 
     # Upfront cache check — may skip NLP steps entirely
-    cache_decision = _prompt_restore_from_cache(book_path)
+    cache_decision = _prompt_restore_from_cache(
+        book_path,
+        allow_attribution_restore=not advanced_attribution_active,
+    )
     scan_result = None
 
     if cache_decision.kind in {"roster", "attribution"} and cache_decision.result is not None:
@@ -2531,6 +2742,9 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             attribution_provider=attribution_provider,
             attribution_model=attribution_model,
             openrouter_attribution_concurrency=openrouter_concurrency,
+            attribution_max_quotes_per_call=attribution_max_quotes_per_call,
+            attribution_review_confidence=attribution_review_confidence,
+            review_model=review_model,
         )
     else:
         _, cache_path = _run_full_analysis(
@@ -2540,6 +2754,9 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             attribution_provider=attribution_provider,
             attribution_model=attribution_model,
             openrouter_attribution_concurrency=openrouter_concurrency,
+            attribution_max_quotes_per_call=attribution_max_quotes_per_call,
+            attribution_review_confidence=attribution_review_confidence,
+            review_model=review_model,
             discovery_method=discovery_method,
             use_cache=not cache_decision.disables_later_cache_reads,
         )
@@ -2569,7 +2786,7 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
 
 
 def cmd_add(args) -> int:
-    """Handle 'kentui add book.epub [-c config] [--flag overrides]'."""
+    """Handle ebook conversion from the public bare-book command."""
     book_path: Path = args.book
     if not book_path.exists():
         console.print(f"[red]Error: file not found: {book_path}[/red]")
@@ -2590,7 +2807,10 @@ def cmd_add(args) -> int:
             return _run_job_with_progress(config)
 
         # Interactive wizard
-        job_kwargs = _run_step_wizard(book_path, app_config)
+        cli_overrides = {}
+        if getattr(args, "output", None):
+            cli_overrides["output_dir"] = str(Path(args.output).expanduser().resolve())
+        job_kwargs = _run_step_wizard(book_path, app_config, cli_overrides=cli_overrides)
         if job_kwargs is None:
             return 0  # User cancelled
 
@@ -2626,13 +2846,19 @@ def configure_provider() -> None:
     ).execute()
 
     fallback_model = default_model_for_provider(provider)
-    choices = model_choices(provider, api_key)
+    require_strict_json_schema = _prompt_openrouter_strict_json_filter(provider)
+    choices = model_choices(
+        provider,
+        api_key,
+        require_strict_json_schema=require_strict_json_schema,
+    )
     if choices:
         choices.append({"name": "Enter model ID manually…", "value": "__custom__"})
-        selected_model = inquirer.select(
+        selected_model = inquirer.fuzzy(
             message="Default model:",
             choices=choices,
             default=fallback_model,
+            instruction="(type to filter, Enter to select)",
         ).execute()
         if selected_model == "__custom__":
             default_model = inquirer.text(

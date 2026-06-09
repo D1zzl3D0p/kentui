@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kentui"
-version = "0.1.0"
+version = "0.2.0"
 description = "Interactive CLI for kenkui — convert ebooks to audiobooks locally"
 readme = "README.md"
 authors = [{ name = "Sumner MacArthur", email = "spn1kolat3sla@gmail.com" }]
@@ -16,9 +16,10 @@ classifiers = [
 ]
 
 dependencies = [
-  "kenkui>=2.0.0",
+  "kenkui>=2.1.0",
   "inquirerpy>=0.3.4",
   "rich>=13.0.0",
+  "simpleaudio>=1.0.4",
 ]
 
 [project.scripts]

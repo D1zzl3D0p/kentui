@@ -134,3 +134,27 @@ def test_generate_uses_shared_processing_config_builder(tmp_path, monkeypatch):
     assert captured["app_config"] is app_config
     assert captured["job_kwargs"]["ebook_path"] == str(book)
     assert captured["job_kwargs"]["chapter_selection"]["preset"] == "content-only"
+
+
+def test_generate_uses_configured_default_output_dir(tmp_path, monkeypatch):
+    from kentui.cli import steps
+    from kentui.cli import job_config
+    from kentui import kenkui_api
+
+    book = tmp_path / "book.epub"
+    book.write_bytes(b"fake")
+    output_dir = tmp_path / "configured-output"
+    app_config = kenkui_api.AppConfig(default_voice="alba", default_output_dir=output_dir)
+    captured = {}
+
+    monkeypatch.setattr(kenkui_api, "load_config", lambda path: app_config)
+    monkeypatch.setattr(kenkui_api, "run_job", lambda config, progress_callback=None: True)
+
+    def fake_builder(job_kwargs, app_config_arg):
+        captured["job_kwargs"] = job_kwargs
+        return SimpleNamespace(output_path=tmp_path)
+
+    monkeypatch.setattr(job_config, "build_processing_config", fake_builder)
+
+    assert steps._cmd_generate(book, None, None) == 0
+    assert captured["job_kwargs"]["output_path"] == str(output_dir)

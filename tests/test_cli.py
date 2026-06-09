@@ -45,28 +45,54 @@ class TestHelpAndVersion:
 
     def test_subcommands_shown_in_help(self):
         r = _run("--help")
-        for cmd in ("add", "config", "voices", "cache"):
+        for cmd in ("config", "system"):
             assert cmd in r.stdout, f"Sub-command '{cmd}' missing from --help"
 
-    def test_add_help_exits_0(self):
-        r = _run("add", "--help")
-        assert r.returncode == 0
+    def test_removed_subcommands_not_shown_in_help(self):
+        r = _run("--help")
+        for cmd in ("add", "discover", "parse", "attribute", "generate"):
+            assert cmd not in r.stdout, f"Removed sub-command '{cmd}' shown in --help"
 
     def test_config_help_exits_0(self):
         r = _run("config", "--help")
         assert r.returncode == 0
 
-    def test_voices_help_exits_0(self):
-        r = _run("voices", "--help")
+    def test_config_help_shows_set_flag(self):
+        r = _run("config", "--help")
+        assert r.returncode == 0
+        assert "--set" in r.stdout
+
+    def test_system_help_exits_0(self):
+        r = _run("system", "--help")
         assert r.returncode == 0
 
-    def test_cache_help_exits_0(self):
-        r = _run("cache", "--help")
-        assert r.returncode == 0
+    def test_removed_subcommands_fail_cleanly(self):
+        for cmd in ("add", "voices", "cache", "discover", "parse", "attribute", "generate"):
+            r = _run(cmd, "--help")
+            assert r.returncode == 2
+            assert "invalid choice" in r.stderr
 
-    def test_voices_list_help_exits_0(self):
-        r = _run("voices", "list", "--help")
-        assert r.returncode == 0
+    def test_non_conversion_commands_do_not_ensure_voices(self, monkeypatch):
+        import sys
+        from unittest.mock import patch
+        import kentui.__main__ as main
+
+        calls = []
+        monkeypatch.setattr(main, "_ensure_voices", lambda: calls.append("ensure"))
+
+        for argv in (
+            ["kentui", "--help"],
+            ["kentui", "--version"],
+            ["kentui", "config", "--help"],
+            ["kentui", "system", "--help"],
+        ):
+            with patch.object(sys, "argv", argv):
+                try:
+                    main.main()
+                except SystemExit:
+                    pass
+
+        assert calls == []
 
 
 class TestEbookExtensions:
@@ -81,6 +107,14 @@ class TestEbookExtensions:
         from kentui.__main__ import _is_bare_book_invocation
 
         with patch.object(sys, "argv", ["kentui", "book.epub"]):
+            assert _is_bare_book_invocation() is True
+
+    def test_bare_epub_detected_after_config_flag(self):
+        import sys
+        from unittest.mock import patch
+        from kentui.__main__ import _is_bare_book_invocation
+
+        with patch.object(sys, "argv", ["kentui", "-c", "fast", "book.epub"]):
             assert _is_bare_book_invocation() is True
 
     def test_subcommand_not_detected_as_book_invocation(self):

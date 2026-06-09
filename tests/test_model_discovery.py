@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 
 def test_openai_model_discovery_parses_data(monkeypatch):
     from kentui.cli import model_discovery
@@ -72,6 +74,34 @@ def test_openrouter_model_discovery_includes_pricing_in_label(monkeypatch):
     assert "$0.000003/in $0.000015/out" in result[0].label
 
 
+def test_openrouter_model_choices_can_require_strict_json(monkeypatch):
+    from kentui.cli import model_discovery
+    from kentui import kenkui_api
+
+    captured = {}
+
+    def fake_search(**kwargs):
+        captured.update(kwargs)
+        return [
+            SimpleNamespace(
+                id="openai/gpt-4o",
+                name="GPT-4o",
+                supports_strict_json_schema=True,
+            )
+        ]
+
+    monkeypatch.setattr(kenkui_api, "search_openrouter_models", fake_search)
+
+    result = model_discovery.model_choices(
+        "openrouter",
+        "key",
+        require_strict_json_schema=True,
+    )
+
+    assert result == [{"name": "GPT-4o (openai/gpt-4o)  strict JSON", "value": "openai/gpt-4o"}]
+    assert captured["require_strict_json_schema"] is True
+
+
 def test_model_choices_falls_back_when_discovery_fails(monkeypatch):
     from kentui.cli import model_discovery
 
@@ -83,3 +113,27 @@ def test_model_choices_falls_back_when_discovery_fails(monkeypatch):
     result = model_discovery.model_choices("openai", "key")
 
     assert result[0] == {"name": "gpt-4o-mini", "value": "gpt-4o-mini"}
+
+
+def test_model_choices_sorts_discovered_models_by_namespace(monkeypatch):
+    from kentui.cli import model_discovery
+
+    monkeypatch.setattr(
+        model_discovery,
+        "discover_models",
+        lambda provider, api_key: [
+            model_discovery.ModelCatalogEntry("openai/gpt-4o"),
+            model_discovery.ModelCatalogEntry("anthropic/claude-sonnet"),
+            model_discovery.ModelCatalogEntry("google/gemini-pro"),
+            model_discovery.ModelCatalogEntry("anthropic/claude-haiku"),
+        ],
+    )
+
+    result = model_discovery.model_choices("openrouter", "key")
+
+    assert [choice["value"] for choice in result] == [
+        "anthropic/claude-haiku",
+        "anthropic/claude-sonnet",
+        "google/gemini-pro",
+        "openai/gpt-4o",
+    ]

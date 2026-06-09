@@ -112,16 +112,26 @@ def discover_models(provider: str, api_key: str = "") -> list[ModelCatalogEntry]
             return []
 
 
-def model_choices(provider: str, api_key: str = "") -> list[dict[str, str]]:
+def model_choices(
+    provider: str,
+    api_key: str = "",
+    *,
+    require_strict_json_schema: bool = False,
+) -> list[dict[str, str]]:
     """Build InquirerPy choices from live discovery with curated fallback."""
     entries: list[ModelCatalogEntry]
     try:
-        entries = discover_models(provider, api_key)
+        if provider.lower().strip() == "openrouter" and require_strict_json_schema:
+            entries = _discover_openrouter_models(
+                require_strict_json_schema=require_strict_json_schema,
+            )
+        else:
+            entries = discover_models(provider, api_key)
     except ModelDiscoveryError:
         entries = []
 
     if entries:
-        return [{"name": entry.label or entry.id, "value": entry.id} for entry in entries]
+        return [{"name": entry.label or entry.id, "value": entry.id} for entry in _sort_model_entries(entries)]
     return [{"name": model, "value": model} for model in fallback_models_for_provider(provider)]
 
 
@@ -138,6 +148,45 @@ def _request_json(url: str, headers: dict[str, str]) -> Any:
             return json.loads(response.read().decode("utf-8"))
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
         raise ModelDiscoveryError(str(exc)) from exc
+
+
+def _discover_openrouter_models(*, require_strict_json_schema: bool) -> list[ModelCatalogEntry]:
+    from .. import kenkui_api as kenkui
+
+    try:
+        models = kenkui.search_openrouter_models(
+            require_strict_json_schema=require_strict_json_schema,
+            timeout=_MODEL_LIST_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        raise ModelDiscoveryError(str(exc)) from exc
+
+    entries: list[ModelCatalogEntry] = []
+    seen: set[str] = set()
+    for model in models:
+        model_id = getattr(model, "id", "")
+        if not isinstance(model_id, str) or not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        name = getattr(model, "name", "")
+        label = f"{name} ({model_id})" if isinstance(name, str) and name and name != model_id else model_id
+        if getattr(model, "supports_strict_json_schema", False):
+            label = f"{label}  strict JSON"
+        entries.append(ModelCatalogEntry(id=model_id, label=label))
+    return entries
+
+
+def _sort_model_entries(entries: list[ModelCatalogEntry]) -> list[ModelCatalogEntry]:
+    """Sort model catalogs into predictable provider/model groups."""
+    return sorted(entries, key=lambda entry: _model_sort_key(entry.id))
+
+
+def _model_sort_key(model_id: str) -> tuple[str, str]:
+    normalized = model_id.casefold()
+    namespace, separator, model_name = normalized.partition("/")
+    if separator:
+        return namespace, model_name
+    return "", normalized
 
 
 def _parse_model_entries(

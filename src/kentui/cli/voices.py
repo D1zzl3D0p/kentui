@@ -1,13 +1,17 @@
-"""CLI subcommand: ``kentui voices`` — list and manage available voices."""
+"""Voice-management helpers used by the interactive system manager."""
 
 from __future__ import annotations
 
 import sys
+import subprocess
+import shutil
 from pathlib import Path
 
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn
 from rich.table import Table
+
+from .voice_metadata import voice_excluded, voice_id, voice_source
 
 console = Console()
 
@@ -17,12 +21,97 @@ DEFAULT_AUDITION_TEXT = (
 )
 
 
-def _player_command() -> str:
-    return "open" if sys.platform == "darwin" else "xdg-open"
+def _play_audio(audio_path: str) -> None:
+    """Play a WAV preview, keeping native audio crashes out of the TUI process."""
+    helper_error = _play_audio_with_python_helper(audio_path)
+    if helper_error is None:
+        return
+
+    fallback_error = _play_audio_with_system_command(audio_path)
+    if fallback_error is None:
+        return
+
+    raise RuntimeError(f"{helper_error}; fallback failed: {fallback_error}")
+
+
+def _play_audio_with_python_helper(audio_path: str) -> str | None:
+    """Return None on success, otherwise a compact failure message."""
+    result = subprocess.run(
+        [sys.executable, "-m", "kentui.cli.audio_player", audio_path],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return _playback_failure_message("python helper", result)
+
+
+def _play_audio_with_system_command(audio_path: str) -> str | None:
+    """Return None on success, otherwise a compact failure message."""
+    command = _system_audio_command(audio_path)
+    if command is None:
+        return "no supported system audio player found"
+
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    return _playback_failure_message(command[0], result)
+
+
+def _system_audio_command(audio_path: str) -> list[str] | None:
+    if sys.platform == "darwin" and shutil.which("afplay"):
+        return ["afplay", audio_path]
+
+    for candidate in ("paplay", "aplay"):
+        if shutil.which(candidate):
+            return [candidate, audio_path]
+
+    if shutil.which("ffplay"):
+        return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", audio_path]
+
+    return None
+
+
+def _playback_failure_message(label: str, result: subprocess.CompletedProcess) -> str | None:
+    if result.returncode == 0:
+        return None
+    if result.returncode < 0:
+        return f"{label} exited on signal {-result.returncode}"
+    detail = (result.stderr or result.stdout or "").strip().splitlines()
+    suffix = f": {detail[-1]}" if detail else ""
+    return f"{label} exited with status {result.returncode}{suffix}"
 
 
 def _preview_path(voice_name: str) -> Path:
     return Path(f"/tmp/kenkui-{voice_name}-preview.wav")
+
+
+def _ensure_compiled_voice_catalog() -> None:
+    """Repair missing compiled voice-pack metadata before voice workflows."""
+    from .. import kenkui_api as kenkui
+
+    try:
+        if kenkui.compiled_voices_available():
+            return
+    except Exception as exc:
+        console.print(f"[yellow]Could not check compiled voices: {exc}[/yellow]")
+        return
+
+    console.print("[yellow]Compiled voice catalog missing or incomplete. Downloading voices…[/yellow]")
+    with Progress(SpinnerColumn(), BarColumn(), TextColumn("{task.description}"), console=console) as prog:
+        task = prog.add_task("Starting…", total=100)
+
+        def _cb(pct: int, msg: str) -> None:
+            prog.update(task, completed=pct, description=msg)
+
+        try:
+            result = kenkui.download_voice(progress_callback=_cb)
+        except Exception as exc:
+            console.print(f"[yellow]Could not download compiled voices: {exc}[/yellow]")
+            return
+
+    if not result.success:
+        console.print(f"[yellow]Could not download compiled voices: {result.message}[/yellow]")
+        return
+
+    console.print("[green]Compiled voices downloaded.[/green]")
 
 
 def _voice_table(voices) -> Table:
@@ -36,19 +125,23 @@ def _voice_table(voices) -> Table:
 
     source_style = {
         "compiled": "green",
+        "kenkui_compiled": "green",
         "builtin": "blue",
+        "pocket_tts_builtin": "blue",
+        "custom": "yellow",
+        "custom_compiled": "yellow",
         "uncompiled": "yellow",
     }
 
     for v in voices:
-        src = v.source
+        src = voice_source(v)
         style = source_style.get(src, "")
         table.add_row(
-            v.name,
+            voice_id(v),
             f"[{style}]{src}[/{style}]" if style else src,
-            v.gender or "—",
-            v.accent or "—",
-            v.dataset or "—",
+            getattr(v, "gender", None) or "—",
+            getattr(v, "accent", None) or "—",
+            getattr(v, "dataset", None) or "—",
         )
 
     return table
@@ -63,11 +156,12 @@ def cmd_voices_list(args) -> None:
     """List all available voices with metadata."""
     from .. import kenkui_api as kenkui
 
+    _ensure_compiled_voice_catalog()
     voices = kenkui.list_voices(
         gender=getattr(args, "gender", None),
         accent=getattr(args, "accent", None),
         dataset=getattr(args, "dataset", None),
-        source=getattr(args, "source", None),
+        origin=getattr(args, "source", None),
     )
 
     if not voices:
@@ -107,7 +201,7 @@ def cmd_voices_fetch(args) -> None:
         console.print(f"[red]Fetch failed: {result.message}[/red]")
         sys.exit(1)
 
-    console.print("[green]Done! Run [bold]kentui voices list[/bold] to see the new voices.[/green]")
+    console.print("[green]Done! Run [bold]kentui system[/bold] to manage voices.[/green]")
 
 
 def cmd_voices_download(args) -> int:
@@ -138,9 +232,10 @@ def cmd_voices_exclude(args) -> None:
     from .. import kenkui_api as kenkui
 
     voice_name: str = args.voice
-    result = kenkui.exclude_voice(voice_name)
-    if result.warning:
-        console.print(f"[yellow]Warning: {result.warning}[/yellow]")
+    result = kenkui.set_voice_pool_enabled(voice_name, False)
+    warning = getattr(result, "warning", None)
+    if warning:
+        console.print(f"[yellow]Warning: {warning}[/yellow]")
     console.print(f"[green]'{voice_name}' excluded from auto-assignment pool.[/green]")
 
 
@@ -149,7 +244,7 @@ def cmd_voices_include(args) -> None:
     from .. import kenkui_api as kenkui
 
     voice_name: str = args.voice
-    kenkui.include_voice(voice_name)
+    kenkui.set_voice_pool_enabled(voice_name, True)
     console.print(f"[green]'{voice_name}' restored to auto-assignment pool.[/green]")
 
 
@@ -227,10 +322,10 @@ def cmd_voices_cast(args) -> None:
 
 
 def cmd_voices_audition(args) -> None:
-    """Synthesize a short voice preview and open it in the system audio player."""
-    import subprocess
+    """Synthesize and play a short voice preview."""
     from .. import kenkui_api as kenkui
 
+    _ensure_compiled_voice_catalog()
     voice_name: str = args.voice
     text: str = getattr(args, "text", None) or DEFAULT_AUDITION_TEXT
 
@@ -246,19 +341,19 @@ def cmd_voices_audition(args) -> None:
             prog.update(task, description=msg)
 
         try:
-            result = kenkui.audition_voice(voice_name, text=text, progress_callback=_cb)
+            del _cb
+            result = kenkui.prepare_voice_preview(voice_name, text=text)
         except Exception as exc:
             console.print(f"[red]Audition failed: {exc}[/red]")
             return
 
     console.print(f"[green]Preview saved to {result.audio_path}[/green]")
 
-    player = _player_command()
     try:
-        subprocess.Popen([player, result.audio_path])
+        _play_audio(result.audio_path)
     except Exception as exc:
         console.print(
-            f"[yellow]Could not open system player ({exc}). Play manually: {result.audio_path}[/yellow]"
+            f"[yellow]Could not play audio ({exc}). Play manually: {result.audio_path}[/yellow]"
         )
 
 
@@ -271,6 +366,7 @@ def _voices_interactive() -> None:
     """Display voice list inline (no sys.exit). Called from confirmation screen."""
     from .. import kenkui_api as kenkui
 
+    _ensure_compiled_voice_catalog()
     try:
         voices = kenkui.list_voices()
     except Exception as exc:
@@ -292,9 +388,9 @@ def _tui_execute(prompt):
 
 def _do_tui_audition(voice_name: str) -> None:
     """Synthesize a preview from within the TUI."""
-    import subprocess
     from .. import kenkui_api as kenkui
 
+    _ensure_compiled_voice_catalog()
     console.print(f"\n[yellow]Synthesizing preview for [bold]{voice_name}[/bold]…[/yellow]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as prog:
@@ -304,14 +400,15 @@ def _do_tui_audition(voice_name: str) -> None:
             prog.update(task, description=msg)
 
         try:
-            result = kenkui.audition_voice(voice_name, text=DEFAULT_AUDITION_TEXT, progress_callback=_cb)
+            del _cb
+            result = kenkui.prepare_voice_preview(voice_name, text=DEFAULT_AUDITION_TEXT)
         except Exception as exc:
             console.print(f"[red]Audition failed: {exc}[/red]")
             return
 
     console.print(f"[green]Saved to {result.audio_path}[/green]")
     try:
-        subprocess.run([_player_command(), result.audio_path], check=False)
+        _play_audio(result.audio_path)
     except Exception as exc:
         console.print(f"[yellow]Could not play audio: {exc}[/yellow]")
 
@@ -323,7 +420,7 @@ def _tui_voice_actions(voice_name: str) -> None:
 
     while True:
         meta = kenkui.get_voice(voice_name)
-        excluded = meta.excluded if meta else False
+        excluded = voice_excluded(meta) if meta else False
 
         console.print()
         console.rule(f"[bold]{voice_name}[/bold]", style="dim")
@@ -331,12 +428,12 @@ def _tui_voice_actions(voice_name: str) -> None:
             table = Table(show_header=False, box=None, padding=(0, 2))
             table.add_column("Field", style="dim", width=14)
             table.add_column("Value")
-            table.add_row("Source", meta.source or "?")
-            table.add_row("Gender", meta.gender or "?")
-            table.add_row("Accent", meta.accent or "?")
-            if meta.dataset:
+            table.add_row("Source", voice_source(meta) or "?")
+            table.add_row("Gender", getattr(meta, "gender", None) or "?")
+            table.add_row("Accent", getattr(meta, "accent", None) or "?")
+            if getattr(meta, "dataset", None):
                 table.add_row("Dataset", meta.dataset)
-            if meta.speaker_id:
+            if getattr(meta, "speaker_id", None):
                 table.add_row("Speaker ID", meta.speaker_id)
             pool_status = "[yellow]excluded[/yellow]" if excluded else "[green]in pool[/green]"
             table.add_row("Pool status", pool_status)
@@ -365,15 +462,16 @@ def _tui_voice_actions(voice_name: str) -> None:
         elif action == "toggle":
             if in_pool:
                 try:
-                    result = kenkui.exclude_voice(voice_name)
+                    result = kenkui.set_voice_pool_enabled(voice_name, False)
                     console.print(f"[yellow]'{voice_name}' excluded from pool.[/yellow]")
-                    if result.warning:
-                        console.print(f"[yellow]{result.warning}[/yellow]")
+                    warning = getattr(result, "warning", None)
+                    if warning:
+                        console.print(f"[yellow]{warning}[/yellow]")
                 except Exception as exc:
                     console.print(f"[red]Failed to exclude: {exc}[/red]")
             else:
                 try:
-                    kenkui.include_voice(voice_name)
+                    kenkui.set_voice_pool_enabled(voice_name, True)
                     console.print(f"[green]'{voice_name}' restored to pool.[/green]")
                 except Exception as exc:
                     console.print(f"[red]Failed to include: {exc}[/red]")
@@ -387,6 +485,7 @@ def _tui_browse() -> None:
     from InquirerPy import inquirer
     from .. import kenkui_api as kenkui
 
+    _ensure_compiled_voice_catalog()
     while True:
         try:
             voices = kenkui.list_voices()
@@ -395,11 +494,14 @@ def _tui_browse() -> None:
             return
 
         choices = []
-        for v in sorted(voices, key=lambda x: x.name.lower()):
-            pool_tag = " [excl]" if v.excluded else ""
-            desc = v.description or f"{v.gender or '?'} · {v.accent or '?'}"
-            label = f"{v.name:<22} {desc}{pool_tag}"
-            choices.append({"name": label, "value": v.name})
+        for v in sorted(voices, key=lambda x: voice_id(x).lower()):
+            current_voice_id = voice_id(v)
+            pool_tag = " [excl]" if voice_excluded(v) else ""
+            desc = getattr(v, "description", None) or (
+                f"{getattr(v, 'gender', None) or '?'} · {getattr(v, 'accent', None) or '?'}"
+            )
+            label = f"{current_voice_id:<22} {desc}{pool_tag}"
+            choices.append({"name": label, "value": current_voice_id})
         choices.append({"name": "← Back to main menu", "value": "__back__"})
 
         selected = _tui_execute(inquirer.fuzzy(
@@ -419,13 +521,14 @@ def _tui_pool() -> None:
     from InquirerPy import inquirer
     from .. import kenkui_api as kenkui
 
+    _ensure_compiled_voice_catalog()
     try:
         voices = kenkui.list_voices()
     except Exception as exc:
         console.print(f"[red]Failed to load voices: {exc}[/red]")
         return
 
-    excluded = [v.name for v in voices if v.excluded]
+    excluded = [voice_id(v) for v in voices if voice_excluded(v)]
 
     console.print()
     if not excluded:
@@ -451,7 +554,7 @@ def _tui_pool() -> None:
 
     for v in sorted(to_restore):
         try:
-            kenkui.include_voice(v)
+            kenkui.set_voice_pool_enabled(v, True)
             console.print(f"[green]'{v}' restored to pool.[/green]")
         except Exception as exc:
             console.print(f"[red]Failed to restore '{v}': {exc}[/red]")
@@ -477,7 +580,7 @@ def _tui_cast_lookup() -> None:
 
 
 def cmd_voices_tui(args) -> None:
-    """Interactive TUI for voice management (launched by `kentui voices` with no subcommand)."""
+    """Interactive TUI for voice management."""
     from InquirerPy import inquirer
 
     console.rule("[bold]kentui — Voice Manager[/bold]")
@@ -518,7 +621,7 @@ __all__ = [
     "cmd_voices_audition",
     "cmd_voices_tui",
     "DEFAULT_AUDITION_TEXT",
-    "_player_command",
+    "_play_audio",
     "_preview_path",
     "_tui_execute",
     "_voices_interactive",

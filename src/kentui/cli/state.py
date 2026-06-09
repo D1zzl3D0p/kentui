@@ -2,21 +2,93 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .. import kenkui_api
 
 
+@dataclass(frozen=True)
+class ResolvedValue:
+    value: Any
+    source: str
+
+
+def _non_empty(value: Any) -> bool:
+    return value is not None and value != ""
+
+
+def resolve_layered_value(
+    *,
+    cli_override: Any = None,
+    job_edit: Any = None,
+    last_run: Any = None,
+    config_default: Any = None,
+    fallback: Any = None,
+) -> ResolvedValue:
+    """Resolve CLI > this job > last run > config > fallback with a source label."""
+    for value, source in (
+        (cli_override, "CLI"),
+        (job_edit, "this job"),
+        (last_run, "last run"),
+        (config_default, "config"),
+        (fallback, "fallback"),
+    ):
+        if _non_empty(value):
+            return ResolvedValue(value, source)
+    return ResolvedValue(fallback, "fallback")
+
+
+def default_output_dir_for_book(book_path: Path, app_config) -> ResolvedValue:
+    configured = getattr(app_config, "default_output_dir", None)
+    return resolve_layered_value(
+        config_default=str(Path(configured).expanduser()) if configured else None,
+        fallback=str(book_path.parent),
+    )
+
+
 def quality_overrides_from_profile(profile: dict[str, Any]) -> dict[str, Any]:
     return dict(profile.get("quality_overrides") or {})
 
 
-def init_confirmation_state(book_path: Path, app_config, profile: dict[str, Any]) -> dict[str, Any]:
-    return {
+def init_confirmation_state(
+    book_path: Path,
+    app_config,
+    profile: dict[str, Any],
+    cli_overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cli_overrides = cli_overrides or {}
+    output = resolve_layered_value(
+        cli_override=cli_overrides.get("output_dir"),
+        last_run=profile.get("output_dir"),
+        config_default=(
+            str(Path(getattr(app_config, "default_output_dir")).expanduser())
+            if getattr(app_config, "default_output_dir", None)
+            else None
+        ),
+        fallback=str(book_path.parent),
+    )
+    voice = resolve_layered_value(
+        cli_override=cli_overrides.get("voice"),
+        last_run=profile.get("voice"),
+        config_default=getattr(app_config, "default_voice", None),
+        fallback="alba",
+    )
+    chapter_preset = resolve_layered_value(
+        last_run=profile.get("chapter_preset"),
+        config_default=getattr(app_config, "default_chapter_preset", None),
+        fallback="content-only",
+    )
+    state = {
         "_book_path": book_path,
         "_app_config": app_config,
-        "voice": profile.get("voice") or app_config.default_voice,
+        "_sources": {
+            "output_dir": output.source,
+            "voice": voice.source,
+            "chapter_preset": chapter_preset.source,
+        },
+        "voice": voice.value,
         "narration_mode": profile.get("narration_mode", "single"),
         "job_nlp_provider": profile.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama"),
         "job_nlp_model": profile.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2"),
@@ -28,15 +100,25 @@ def init_confirmation_state(book_path: Path, app_config, profile: dict[str, Any]
             "job_openrouter_attribution_concurrency",
             getattr(app_config, "nlp_openrouter_attribution_concurrency", 4),
         ),
+        "job_attribution_max_quotes_per_call": profile.get(
+            "job_attribution_max_quotes_per_call",
+            getattr(app_config, "nlp_attribution_max_quotes_per_call", 0),
+        ),
+        "job_attribution_review_confidence": profile.get(
+            "job_attribution_review_confidence",
+            getattr(app_config, "nlp_attribution_review_confidence", False),
+        ),
+        "job_attribution_review_model": profile.get(
+            "job_attribution_review_model",
+            getattr(app_config, "nlp_review_model", ""),
+        ),
         "tts_execution_mode": profile.get("tts_execution_mode", "local"),
         "chapter_selection": {
-            "preset": profile.get("chapter_preset", app_config.default_chapter_preset),
+            "preset": chapter_preset.value,
             "included": [],
             "excluded": [],
         },
-        "output_dir": profile.get("output_dir") or str(
-            getattr(app_config, "default_output_dir", None) or book_path.parent
-        ),
+        "output_dir": output.value,
         "quality_overrides": quality_overrides_from_profile(profile),
         "pp_overrides": dict(profile.get("pp_overrides") or {}),
         "pp_enabled_override": profile.get("pp_enabled_override"),
@@ -46,6 +128,17 @@ def init_confirmation_state(book_path: Path, app_config, profile: dict[str, Any]
         "series_slug": None,
         "_series_manifest": None,
     }
+    return state
+
+
+def state_source(state: dict[str, Any], key: str, default: str = "") -> str:
+    return (state.get("_sources") or {}).get(key, default)
+
+
+def set_job_value(state: dict[str, Any], key: str, value: Any, source: str = "this job") -> dict[str, Any]:
+    sources = dict(state.get("_sources") or {})
+    sources[key] = source
+    return {**state, key: value, "_sources": sources}
 
 
 def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
@@ -67,6 +160,9 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
         "job_attribution_model",
         "job_attribution_execution_mode",
         "job_openrouter_attribution_concurrency",
+        "job_attribution_max_quotes_per_call",
+        "job_attribution_review_confidence",
+        "job_attribution_review_model",
         "tts_execution_mode",
     ):
         if state.get(key) is not None:
@@ -75,10 +171,17 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def reset_chapter_selection(state: dict[str, Any], app_config) -> dict[str, Any]:
+    preset = resolve_layered_value(
+        config_default=getattr(app_config, "default_chapter_preset", None),
+        fallback="content-only",
+    )
+    sources = dict(state.get("_sources") or {})
+    sources["chapter_preset"] = preset.source
     return {
         **state,
+        "_sources": sources,
         "chapter_selection": {
-            "preset": getattr(app_config, "default_chapter_preset", "content-only"),
+            "preset": preset.value,
             "included": [],
             "excluded": [],
         },
@@ -119,8 +222,10 @@ def reset_quality_overrides(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def reset_output_location(state: dict[str, Any], app_config) -> dict[str, Any]:
-    default = str(getattr(app_config, "default_output_dir", None) or Path(state["_book_path"]).parent)
-    return {**state, "output_dir": default}
+    resolved = default_output_dir_for_book(Path(state["_book_path"]), app_config)
+    sources = dict(state.get("_sources") or {})
+    sources["output_dir"] = resolved.source
+    return {**state, "output_dir": resolved.value, "_sources": sources}
 
 
 def set_characters_config(
@@ -148,6 +253,9 @@ def set_attribution_config(
     model: str | None,
     execution_mode: str | None,
     openrouter_concurrency: int | None = None,
+    max_quotes_per_call: int | None = None,
+    review_confidence: bool | None = None,
+    review_model: str | None = None,
 ) -> dict[str, Any]:
     update = dict(state)
     if provider is not None:
@@ -158,6 +266,12 @@ def set_attribution_config(
         update["job_attribution_execution_mode"] = execution_mode
     if openrouter_concurrency is not None:
         update["job_openrouter_attribution_concurrency"] = openrouter_concurrency
+    if max_quotes_per_call is not None:
+        update["job_attribution_max_quotes_per_call"] = max_quotes_per_call
+    if review_confidence is not None:
+        update["job_attribution_review_confidence"] = review_confidence
+    if review_model is not None:
+        update["job_attribution_review_model"] = review_model
     return update
 
 
@@ -187,6 +301,9 @@ def build_job_kwargs_from_state(state: dict[str, Any]) -> dict[str, Any]:
         ("job_attribution_provider", "job_attribution_provider"),
         ("job_attribution_model", "job_attribution_model"),
         ("job_openrouter_attribution_concurrency", "job_openrouter_attribution_concurrency"),
+        ("job_attribution_max_quotes_per_call", "job_attribution_max_quotes_per_call"),
+        ("job_attribution_review_confidence", "job_attribution_review_confidence"),
+        ("job_attribution_review_model", "job_attribution_review_model"),
         ("voice_assignment_mode", "voice_assignment_mode"),
         ("simple_male_voice", "simple_male_voice"),
         ("simple_female_voice", "simple_female_voice"),
@@ -213,7 +330,7 @@ def build_headless_job_kwargs(args, app_config) -> dict[str, Any]:
     output_dir = (
         str(Path(args.output).expanduser().resolve())
         if getattr(args, "output", None)
-        else str(app_config.default_output_dir or args.book.parent)
+        else default_output_dir_for_book(args.book, app_config).value
     )
     kwargs: dict[str, Any] = {
         "ebook_path": str(args.book),

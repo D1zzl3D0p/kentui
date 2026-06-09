@@ -209,16 +209,22 @@ def _cmd_generate(book: Path, config_path: str | None, output: str | None) -> in
     from .. import kenkui_api as kenkui
     from .job_config import build_processing_config
     from .progress import KentuiEtaColumn, KentuiEtaEstimator, progress_percent
+    from .state import default_output_dir_for_book
 
     console = Console()
     config = kenkui.load_config(config_path)
+    output_path = (
+        str(Path(output).expanduser().resolve())
+        if output
+        else default_output_dir_for_book(book, config).value
+    )
 
     cfg = build_processing_config(
         {
             "ebook_path": str(book),
             "voice": config.default_voice,
             "chapter_selection": {"preset": config.default_chapter_preset, "included": []},
-            "output_path": str(Path(output)) if output else str(book.parent),
+            "output_path": output_path,
         },
         config,
     )

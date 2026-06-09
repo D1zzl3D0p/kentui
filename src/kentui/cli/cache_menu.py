@@ -1,4 +1,4 @@
-"""kentui cache manager — two-level interactive TUI for cache management.
+"""Interactive cache manager used by the system menu.
 
 Level 1: Cache type picker (NLP Cache, Book Parse Cache, Series, BookNLP Cache).
 Level 2: NLP book fuzzy picker (per-book cache management).

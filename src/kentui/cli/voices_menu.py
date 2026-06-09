@@ -1,4 +1,4 @@
-"""kentui voices section entry point — called from the top-level system menu.
+"""Voice section entry point called from the top-level system menu.
 
 Wraps the existing voice TUI functions from ``voices.py`` with a Back-aware
 loop so the system menu can return cleanly when the user exits.

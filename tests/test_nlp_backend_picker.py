@@ -1,6 +1,9 @@
 """Tests for NLP backend picker helpers."""
 from __future__ import annotations
 
+import sys
+from types import SimpleNamespace
+
 
 class TestBackendDefault:
     def test_ollama_local(self):
@@ -109,6 +112,9 @@ class TestStepSummaryAttribution:
         cfg = MagicMock()
         cfg.nlp_provider = provider
         cfg.nlp_model = model
+        cfg.nlp_attribution_max_quotes_per_call = 0
+        cfg.nlp_attribution_review_confidence = False
+        cfg.nlp_review_model = ""
         return cfg
 
     def test_ollama_local(self):
@@ -150,3 +156,77 @@ class TestStepSummaryAttribution:
         }
         result = _step_summary_attribution(state, self._make_config())
         assert result == "Openrouter · gpt-4.1-mini · x8"
+
+    def test_advanced_options_only_show_when_active(self):
+        from kentui.cli.add import _step_summary_attribution
+        state = {
+            "job_attribution_provider": "openrouter",
+            "job_attribution_model": "openai/gpt-4.1-mini",
+            "job_openrouter_attribution_concurrency": 8,
+            "job_attribution_max_quotes_per_call": 20,
+            "job_attribution_review_confidence": True,
+            "job_attribution_review_model": "anthropic/reviewer",
+        }
+        result = _step_summary_attribution(state, self._make_config())
+        assert result == "Openrouter · gpt-4.1-mini · x8 · review reviewer · cap 20 · confidence"
+
+
+def test_prompt_nlp_model_uses_fuzzy_catalog(monkeypatch):
+    from kentui.cli import add
+    from kentui import kenkui_api
+
+    captured = {}
+    confirms = []
+
+    class _Prompt:
+        def __init__(self, value):
+            self.value = value
+
+        def execute(self):
+            return self.value
+
+    def fake_fuzzy(**kwargs):
+        captured.update(kwargs)
+        return _Prompt("anthropic/claude-sonnet")
+
+    def fake_confirm(**kwargs):
+        confirms.append(kwargs)
+        return _Prompt(True)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "InquirerPy",
+        SimpleNamespace(inquirer=SimpleNamespace(fuzzy=fake_fuzzy, confirm=fake_confirm)),
+    )
+    monkeypatch.setattr(kenkui_api, "load_provider_credentials", lambda: {})
+
+    catalog_call = {}
+
+    def fake_model_choices(provider, api_key, *, require_strict_json_schema=False):
+        catalog_call["provider"] = provider
+        catalog_call["api_key"] = api_key
+        catalog_call["require_strict_json_schema"] = require_strict_json_schema
+        return [
+            {"name": "Anthropic Claude Sonnet", "value": "anthropic/claude-sonnet"},
+            {"name": "OpenAI GPT-4o", "value": "openai/gpt-4o"},
+        ]
+
+    monkeypatch.setattr(
+        "kentui.cli.model_discovery.model_choices",
+        fake_model_choices,
+    )
+
+    result = add._prompt_nlp_model("openrouter", "openai/gpt-4o")
+
+    assert result == "anthropic/claude-sonnet"
+    assert captured["message"] == "Model for openrouter:"
+    assert captured["default"] == "openai/gpt-4o"
+    assert captured["instruction"] == "(type to filter, Enter to select)"
+    assert captured["choices"][-1] == {"name": "Custom model ID…", "value": "__custom__"}
+    assert confirms == [
+        {
+            "message": "Only show OpenRouter models with strict JSON schema support?",
+            "default": False,
+        }
+    ]
+    assert catalog_call["require_strict_json_schema"] is True

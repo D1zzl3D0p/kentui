@@ -104,15 +104,15 @@ def cmd_config(args) -> int:
         voices = []
 
     from InquirerPy import inquirer
+    from .voice_metadata import voice_id, voice_label
 
     # ---- Voice choices ------------------------------------------------
     voice_choices = []
     for v in voices:
-        label = v.description or v.name
-        voice_choices.append({"name": label, "value": v.name})
+        voice_choices.append({"name": voice_label(v), "value": voice_id(v)})
 
-    # ---- API Keys (absorbs configure-provider) ------------------------
-    console.print("\n[bold cyan]── API Keys ──[/bold cyan]")
+    # ---- AI / NLP ------------------------------------------------------
+    console.print("\n[bold cyan]── AI / NLP ──[/bold cyan]")
 
     ProviderCredentials = kenkui.ProviderCredentials
     load_provider_credentials = kenkui.load_provider_credentials
@@ -121,7 +121,17 @@ def cmd_config(args) -> int:
     existing_creds = load_provider_credentials()
 
     def _pick_model(provider: str, api_key: str) -> str:
-        choices = model_choices(provider, api_key)
+        require_strict_json_schema = False
+        if provider == "openrouter":
+            require_strict_json_schema = inquirer.confirm(
+                message="Only show OpenRouter models with strict JSON schema support?",
+                default=False,
+            ).execute()
+        choices = model_choices(
+            provider,
+            api_key,
+            require_strict_json_schema=require_strict_json_schema,
+        )
         default_model = default_model_for_provider(provider)
         if choices:
             choices.append({"name": "Enter model ID manually…", "value": "__custom__"})
@@ -220,7 +230,7 @@ def cmd_config(args) -> int:
 
     # ---- Prompt each field --------------------------------------------
 
-    console.print("\n[bold cyan]── Core Settings ──[/bold cyan]")
+    console.print("\n[bold cyan]── System / Voice Library ──[/bold cyan]")
 
     workers = inquirer.text(
         message="Parallel TTS workers:",
@@ -228,6 +238,8 @@ def cmd_config(args) -> int:
         validate=_RangeValidator(min_val=1, max_val=multiprocessing.cpu_count()),
         filter=lambda x: int(x.strip()),
     ).execute()
+
+    console.print("\n[bold cyan]── Book & Output ──[/bold cyan]")
 
     default_output_dir = (
         inquirer.text(
@@ -239,12 +251,16 @@ def cmd_config(args) -> int:
         or None
     )
 
+    console.print("\n[bold cyan]── Narration ──[/bold cyan]")
+
     default_voice = inquirer.fuzzy(
         message="Default voice:",
         choices=voice_choices,
         default=cfg.get("default_voice", "alba"),
         max_height="40%",
     ).execute()
+
+    console.print("\n[bold cyan]── Chapters ──[/bold cyan]")
 
     preset_choices = [
         {"name": "Content Only  (body chapters, skip front/back matter)", "value": "content-only"},
@@ -259,6 +275,7 @@ def cmd_config(args) -> int:
         default=cfg.get("default_chapter_preset", "content-only"),
     ).execute()
 
+    console.print("\n[bold cyan]── Generation & Audio ──[/bold cyan]")
     console.print("\n[bold cyan]── pocket-tts Quality ──[/bold cyan]")
 
     temp = inquirer.text(
@@ -406,6 +423,27 @@ def cmd_config(args) -> int:
         validate=_RangeValidator(min_val=1, max_val=32),
         filter=lambda x: int(x.strip()),
     ).execute()
+
+    attribution_max_quotes_per_call = inquirer.text(
+        message="Max quotes per attribution call [0 = disabled]:",
+        default=str(cfg.get("nlp_attribution_max_quotes_per_call", 0)),
+        validate=_RangeValidator(min_val=0),
+        filter=lambda x: int(x.strip()),
+    ).execute()
+
+    attribution_review_confidence = inquirer.confirm(
+        message="Request/preserve confidence in attribution review schema?",
+        default=cfg.get("nlp_attribution_review_confidence", False),
+    ).execute()
+
+    review_model = (
+        inquirer.text(
+            message="Attribution review model (blank disables resolver review):",
+            default=cfg.get("nlp_review_model", ""),
+        )
+        .execute()
+        .strip()
+    )
 
     console.print("\n[bold cyan]── Text Preprocessing ──[/bold cyan]")
 
@@ -632,6 +670,9 @@ def cmd_config(args) -> int:
     tbl.add_row("NLP execution mode", nlp_execution_mode)
     tbl.add_row("Attribution execution mode", attribution_execution_mode)
     tbl.add_row("OpenRouter concurrency", str(openrouter_attribution_concurrency))
+    tbl.add_row("Attribution quote cap", str(attribution_max_quotes_per_call))
+    tbl.add_row("Attribution confidence", "yes" if attribution_review_confidence else "no")
+    tbl.add_row("Attribution review model", review_model or "(disabled)")
     tbl.add_row("Apostrophe mode", apostrophe_mode)
     tbl.add_row("Credits chapter", "on" if credits_enabled else "off")
     tbl.add_row("Post-processing", "on" if post_processing["enabled"] else "off")
@@ -672,6 +713,9 @@ def cmd_config(args) -> int:
         "nlp_execution_mode": nlp_execution_mode,
         "attribution_execution_mode": attribution_execution_mode,
         "nlp_openrouter_attribution_concurrency": int(openrouter_attribution_concurrency),
+        "nlp_attribution_max_quotes_per_call": int(attribution_max_quotes_per_call),
+        "nlp_attribution_review_confidence": bool(attribution_review_confidence),
+        "nlp_review_model": review_model,
         "apostrophe_mode": apostrophe_mode,
         "credits_enabled": credits_enabled,
         "credits_acknowledgements": credits_acknowledgements,

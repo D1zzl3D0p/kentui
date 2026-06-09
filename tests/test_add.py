@@ -51,6 +51,102 @@ class TestLoadConfig:
         mock_load.assert_called_once_with("myconfig")
 
 
+# ---------------------------------------------------------------------------
+# CLI state output defaults
+# ---------------------------------------------------------------------------
+
+
+class TestOutputDefaults:
+    def test_interactive_state_defaults_to_config_default_output_dir(
+        self, fake_epub, tmp_path
+    ):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state, state_source
+
+        configured_output = tmp_path / "configured-output"
+        app_config = AppConfig(default_output_dir=configured_output)
+
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        assert state["output_dir"] == str(configured_output)
+        assert state_source(state, "output_dir") == "config"
+
+    def test_interactive_state_uses_profile_output_as_explicit_override(self, fake_epub, tmp_path):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state, state_source
+
+        profile_output = tmp_path / "profile-output"
+
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(default_output_dir=tmp_path / "configured-output"),
+            {"output_dir": str(profile_output)},
+        )
+
+        assert state["output_dir"] == str(profile_output)
+        assert state_source(state, "output_dir") == "last run"
+
+    def test_cli_output_override_wins_over_profile_and_config(self, fake_epub, tmp_path):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state, state_source
+
+        cli_output = tmp_path / "cli-output"
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(default_output_dir=tmp_path / "configured-output"),
+            {"output_dir": str(tmp_path / "profile-output")},
+            cli_overrides={"output_dir": str(cli_output)},
+        )
+
+        assert state["output_dir"] == str(cli_output)
+        assert state_source(state, "output_dir") == "CLI"
+
+    def test_reset_output_location_returns_config_default_when_config_default_exists(
+        self, fake_epub, tmp_path
+    ):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import reset_output_location, state_source
+
+        state = {
+            "_book_path": fake_epub,
+            "output_dir": str(tmp_path / "custom-output"),
+            "_sources": {"output_dir": "this job"},
+        }
+        configured_output = tmp_path / "configured-output"
+        app_config = AppConfig(default_output_dir=configured_output)
+
+        updated = reset_output_location(state, app_config)
+
+        assert updated["output_dir"] == str(configured_output)
+        assert state_source(updated, "output_dir") == "config"
+
+    def test_headless_defaults_to_config_default_output_dir(
+        self, fake_epub, tmp_path
+    ):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import build_headless_job_kwargs
+
+        configured_output = tmp_path / "configured-output"
+        app_config = AppConfig(default_output_dir=configured_output)
+        args = Namespace(output=None, book=fake_epub, apostrophe_mode=None)
+
+        kwargs = build_headless_job_kwargs(args, app_config)
+
+        assert kwargs["output_path"] == str(configured_output)
+
+    def test_headless_uses_cli_output_as_explicit_override(self, fake_epub, tmp_path):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import build_headless_job_kwargs
+
+        cli_output = tmp_path / "cli-output"
+        app_config = AppConfig(default_output_dir=tmp_path / "configured-output")
+        args = Namespace(output=str(cli_output), book=fake_epub, apostrophe_mode=None)
+
+        kwargs = build_headless_job_kwargs(args, app_config)
+
+        assert kwargs["output_path"] == str(cli_output.resolve())
+
+
 class TestAttributionConcurrencyState:
     def test_state_defaults_to_config_openrouter_concurrency(self, fake_epub):
         from kenkui.models import AppConfig
@@ -79,6 +175,95 @@ class TestAttributionConcurrencyState:
 
         assert profile["job_openrouter_attribution_concurrency"] == 12
         assert kwargs["job_openrouter_attribution_concurrency"] == 12
+
+    def test_advanced_attribution_state_defaults_to_config(self, fake_epub):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state
+
+        app_config = AppConfig(
+            nlp_attribution_max_quotes_per_call=20,
+            nlp_attribution_review_confidence=True,
+            nlp_review_model="reviewer",
+        )
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        assert state["job_attribution_max_quotes_per_call"] == 20
+        assert state["job_attribution_review_confidence"] is True
+        assert state["job_attribution_review_model"] == "reviewer"
+
+    def test_advanced_attribution_profile_round_trips_to_job_kwargs(self, fake_epub):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import (
+            build_job_kwargs_from_state,
+            confirmation_state_to_profile,
+            init_confirmation_state,
+        )
+
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(),
+            {
+                "job_attribution_max_quotes_per_call": 12,
+                "job_attribution_review_confidence": True,
+                "job_attribution_review_model": "reviewer-small",
+            },
+        )
+        profile = confirmation_state_to_profile(state)
+        kwargs = build_job_kwargs_from_state(state)
+
+        assert profile["job_attribution_max_quotes_per_call"] == 12
+        assert profile["job_attribution_review_confidence"] is True
+        assert profile["job_attribution_review_model"] == "reviewer-small"
+        assert kwargs["job_attribution_max_quotes_per_call"] == 12
+        assert kwargs["job_attribution_review_confidence"] is True
+        assert kwargs["job_attribution_review_model"] == "reviewer-small"
+
+    def test_attribution_step_persists_advanced_defaults_from_config(self, fake_epub, monkeypatch):
+        from kenkui.models import AppConfig
+        from kentui.cli.add import _step_attribution
+        from kentui.cli.state import init_confirmation_state
+
+        app_config = AppConfig(
+            nlp_provider="openrouter",
+            nlp_model="openai/gpt-4.1-mini",
+            nlp_openrouter_attribution_concurrency=9,
+            nlp_attribution_max_quotes_per_call=20,
+            nlp_attribution_review_confidence=True,
+            nlp_review_model="reviewer",
+        )
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_nlp_backend",
+            lambda app_config, default_execution_mode="local": (
+                "openrouter",
+                default_execution_mode,
+                "openai/gpt-4.1-mini",
+            ),
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_openrouter_attribution_concurrency",
+            lambda app_config, current_value=None: current_value,
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_attribution_max_quotes_per_call",
+            lambda app_config, current_value=None: current_value,
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_attribution_review_confidence",
+            lambda app_config, current_value=None: current_value,
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_attribution_review_model",
+            lambda app_config, current_value=None: current_value,
+        )
+
+        updated = _step_attribution(state, app_config)
+
+        assert updated["job_openrouter_attribution_concurrency"] == 9
+        assert updated["job_attribution_max_quotes_per_call"] == 20
+        assert updated["job_attribution_review_confidence"] is True
+        assert updated["job_attribution_review_model"] == "reviewer"
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +327,64 @@ class TestBuildProcessingConfig:
         assert len(cfg.chapter_filters) == 1
         assert cfg.chapter_filters[0].type == "preset"
         assert cfg.chapter_filters[0].value == "content-only"
+
+
+class TestAttributionRuntimeKwargs:
+    def test_run_full_analysis_passes_advanced_attribution_kwargs(self, fake_epub, tmp_path, monkeypatch):
+        from kentui import kenkui_api
+        from kentui.cli.add import _run_full_analysis
+
+        cache_path = tmp_path / "attr.json"
+        result = MagicMock(chapters=[])
+        mock_full = MagicMock(return_value=result)
+
+        monkeypatch.setattr(kenkui_api, "nlp_attribution_cache_path", lambda *_a, **_kw: cache_path)
+        monkeypatch.setattr(kenkui_api, "get_cached_nlp_result", MagicMock(return_value=None))
+        monkeypatch.setattr(kenkui_api, "cache_nlp_result", MagicMock(return_value=cache_path))
+        monkeypatch.setattr(kenkui_api, "full_analysis", mock_full)
+
+        _run_full_analysis(
+            fake_epub,
+            "llama3.2",
+            attribution_max_quotes_per_call=20,
+            attribution_review_confidence=True,
+            review_model="reviewer",
+        )
+
+        assert mock_full.call_args.kwargs["attribution_max_quotes_per_call"] == 20
+        assert mock_full.call_args.kwargs["attribution_review_confidence"] is True
+        assert mock_full.call_args.kwargs["review_model"] == "reviewer"
+
+    def test_run_attribution_only_passes_advanced_attribution_kwargs(
+        self, fake_epub, monkeypatch
+    ):
+        from kentui import kenkui_api
+        from kentui.cli.add import _run_attribution_only
+
+        result = MagicMock(chapters=[])
+        mock_attribute = MagicMock(return_value=result)
+
+        monkeypatch.setattr(kenkui_api, "load_chapters", MagicMock(return_value=[]))
+        monkeypatch.setattr(kenkui_api, "attribute_only", mock_attribute)
+        monkeypatch.setattr(
+            kenkui_api,
+            "nlp_attribution_cache_path",
+            lambda *_a, **_kw: fake_epub.with_suffix(".json"),
+        )
+
+        _run_attribution_only(
+            fake_epub,
+            MagicMock(),
+            {"chapter_selection": {"preset": "content-only", "included": []}},
+            "llama3.2",
+            attribution_max_quotes_per_call=12,
+            attribution_review_confidence=True,
+            review_model="reviewer-small",
+        )
+
+        assert mock_attribute.call_args.kwargs["attribution_max_quotes_per_call"] == 12
+        assert mock_attribute.call_args.kwargs["attribution_review_confidence"] is True
+        assert mock_attribute.call_args.kwargs["review_model"] == "reviewer-small"
 
     def test_manual_chapter_selection_uses_index_filters(self, default_app_config, fake_epub):
         from kentui.cli.add import _build_processing_config
