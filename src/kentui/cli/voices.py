@@ -79,10 +79,6 @@ def _playback_failure_message(label: str, result: subprocess.CompletedProcess) -
     return f"{label} exited with status {result.returncode}{suffix}"
 
 
-def _preview_path(voice_name: str) -> Path:
-    return Path(f"/tmp/kenkui-{voice_name}-preview.wav")
-
-
 def _ensure_compiled_voice_catalog() -> None:
     """Repair missing compiled voice-pack metadata before voice workflows."""
     from .. import kenkui_api as kenkui
@@ -335,13 +331,9 @@ def cmd_voices_audition(args) -> None:
     )
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as prog:
-        task = prog.add_task("Synthesizing…", total=None)
-
-        def _cb(pct: int, msg: str) -> None:
-            prog.update(task, description=msg)
+        prog.add_task("Synthesizing…", total=None)
 
         try:
-            del _cb
             result = kenkui.prepare_voice_preview(voice_name, text=text)
         except Exception as exc:
             console.print(f"[red]Audition failed: {exc}[/red]")
@@ -394,13 +386,9 @@ def _do_tui_audition(voice_name: str) -> None:
     console.print(f"\n[yellow]Synthesizing preview for [bold]{voice_name}[/bold]…[/yellow]")
 
     with Progress(SpinnerColumn(), TextColumn("{task.description}"), console=console) as prog:
-        task = prog.add_task("Synthesizing…", total=None)
-
-        def _cb(pct: int, msg: str) -> None:
-            prog.update(task, description=msg)
+        prog.add_task("Synthesizing…", total=None)
 
         try:
-            del _cb
             result = kenkui.prepare_voice_preview(voice_name, text=DEFAULT_AUDITION_TEXT)
         except Exception as exc:
             console.print(f"[red]Audition failed: {exc}[/red]")
@@ -622,7 +610,6 @@ __all__ = [
     "cmd_voices_tui",
     "DEFAULT_AUDITION_TEXT",
     "_play_audio",
-    "_preview_path",
     "_tui_execute",
     "_voices_interactive",
 ]

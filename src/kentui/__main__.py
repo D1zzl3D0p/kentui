@@ -154,7 +154,6 @@ def _is_bare_book_invocation() -> bool:
         "config",
         "system",
         "add",
-        "voices",
         "cache",
         "discover",
         "parse",

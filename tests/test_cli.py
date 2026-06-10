@@ -65,7 +65,7 @@ class TestHelpAndVersion:
         assert r.returncode == 0
 
     def test_removed_subcommands_fail_cleanly(self):
-        for cmd in ("add", "voices", "cache", "discover", "parse", "attribute", "generate"):
+        for cmd in ("add", "cache", "discover", "parse", "attribute", "generate"):
             r = _run(cmd, "--help")
             assert r.returncode == 2
             assert "invalid choice" in r.stderr
