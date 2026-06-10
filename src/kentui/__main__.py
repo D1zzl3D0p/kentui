@@ -17,6 +17,9 @@ import multiprocessing
 import sys
 from pathlib import Path
 
+import warnings
+warnings.filterwarnings("ignore", category=SyntaxWarning, module="pydub.*")
+
 # MUST set multiprocessing start method BEFORE any multiprocessing usage.
 if __name__ == "__main__":
     try:
