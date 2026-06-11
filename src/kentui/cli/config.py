@@ -444,6 +444,16 @@ def cmd_config(args) -> int:
         .strip()
     )
 
+    nlp_confidence_threshold = inquirer.text(
+        message=(
+            "Attribution confidence threshold [0–5] "
+            "(0=disabled; >0 re-attributes quotes below this confidence level):"
+        ),
+        default=str(cfg.get("nlp_confidence_threshold", 0)),
+        validate=_RangeValidator(min_val=0, max_val=5),
+        filter=lambda x: int(x.strip()),
+    ).execute()
+
     console.print("\n[bold cyan]── Text Preprocessing ──[/bold cyan]")
 
     apostrophe_mode_choices = [
@@ -672,6 +682,7 @@ def cmd_config(args) -> int:
     tbl.add_row("Attribution quote cap", str(attribution_max_quotes_per_call))
     tbl.add_row("Attribution confidence", "yes" if attribution_review_confidence else "no")
     tbl.add_row("Attribution review model", review_model or "(disabled)")
+    tbl.add_row("Attribution confidence threshold", str(nlp_confidence_threshold) if nlp_confidence_threshold else "0 (disabled)")
     tbl.add_row("Apostrophe mode", apostrophe_mode)
     tbl.add_row("Credits chapter", "on" if credits_enabled else "off")
     tbl.add_row("Post-processing", "on" if post_processing["enabled"] else "off")
@@ -715,6 +726,7 @@ def cmd_config(args) -> int:
         "nlp_attribution_max_quotes_per_call": int(attribution_max_quotes_per_call),
         "nlp_attribution_review_confidence": bool(attribution_review_confidence),
         "nlp_review_model": review_model,
+        "nlp_confidence_threshold": int(nlp_confidence_threshold),
         "apostrophe_mode": apostrophe_mode,
         "credits_enabled": credits_enabled,
         "credits_acknowledgements": credits_acknowledgements,
