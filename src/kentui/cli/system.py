@@ -17,12 +17,10 @@ from __future__ import annotations
 import json
 import shutil
 
-from rich.console import Console
 from rich.table import Table
 
 from .. import kenkui_api
-
-console = Console()
+from ..console import console
 
 _NLP_CACHE_DIR = kenkui_api.CACHE_DIR / "nlp_cache"
 _BOOK_CACHE_FILE = kenkui_api.CACHE_DIR / "book_cache.json"

@@ -4,6 +4,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from ..console import console
+
 
 def _get_cache_dirs() -> list[Path]:
     """Return the list of kenkui cache directories to manage."""
@@ -13,10 +15,8 @@ def _get_cache_dirs() -> list[Path]:
 
 def cmd_cache(args) -> None:
     """Clear kenkui cache files."""
-    from rich.console import Console
     from rich.prompt import Confirm
 
-    console = Console()
     confirmed = getattr(args, "yes", False)
     dirs = [d for d in _get_cache_dirs() if d.exists()]
 

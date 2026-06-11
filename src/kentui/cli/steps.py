@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from ..console import console
+
 
 def cmd_step(command: str, args) -> int:
     """Dispatch a single pipeline step command."""
@@ -33,12 +35,10 @@ _DISCOVER_METHOD_MAP = {"llm": "ollama", "auto": "auto", "booknlp": "booknlp", "
 
 def _cmd_discover(book: Path, args) -> int:
     """Discover characters and cache the roster. Shows a picker if multiple rosters exist."""
-    from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
     from .. import kenkui_api as kenkui
     from .progress import update_task_from_event
 
-    console = Console()
     config_path = getattr(args, "config", None)
     method = getattr(args, "method", "auto") or "auto"
     kenkui_method = _DISCOVER_METHOD_MAP.get(method, method)
@@ -105,12 +105,10 @@ def _cmd_discover(book: Path, args) -> int:
 
 def _cmd_parse(book: Path, config_path: str | None) -> int:
     """Stage 1-2: scan entities and cache the character roster."""
-    from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
     from .. import kenkui_api as kenkui
     from .progress import update_task_from_event
 
-    console = Console()
 
     with Progress(
         TextColumn("[bold blue]{task.description}"),
@@ -150,12 +148,10 @@ def _cmd_parse(book: Path, config_path: str | None) -> int:
 
 def _cmd_attribute(book: Path, config_path: str | None) -> int:
     """Stage 3-4: run quote attribution using a cached roster."""
-    from rich.console import Console
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
     from .. import kenkui_api as kenkui
     from .progress import update_task_from_event
 
-    console = Console()
 
     with Progress(
         TextColumn("[bold blue]{task.description}"),
@@ -204,14 +200,12 @@ def _cmd_attribute(book: Path, config_path: str | None) -> int:
 
 def _cmd_generate(book: Path, config_path: str | None, output: str | None) -> int:
     """TTS + stitch: generate the audiobook from a cached NLP result."""
-    from rich.console import Console
     from rich.progress import Progress, BarColumn, TextColumn
     from .. import kenkui_api as kenkui
     from .job_config import build_processing_config
     from .progress import KentuiEtaColumn, KentuiEtaEstimator, progress_percent
     from .state import default_output_dir_for_book
 
-    console = Console()
     config = kenkui.load_config(config_path)
     output_path = (
         str(Path(output).expanduser().resolve())

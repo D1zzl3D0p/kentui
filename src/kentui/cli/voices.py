@@ -5,15 +5,12 @@ from __future__ import annotations
 import sys
 import subprocess
 import shutil
-from pathlib import Path
 
-from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn
 from rich.table import Table
 
+from ..console import console
 from .voice_metadata import voice_excluded, voice_id, voice_source
-
-console = Console()
 
 DEFAULT_AUDITION_TEXT = (
     "The rain in Spain stays mainly in the plain. "
@@ -23,15 +20,15 @@ DEFAULT_AUDITION_TEXT = (
 
 def _play_audio(audio_path: str) -> None:
     """Play a WAV preview, keeping native audio crashes out of the TUI process."""
+    system_error = _play_audio_with_system_command(audio_path)
+    if system_error is None:
+        return
+
     helper_error = _play_audio_with_python_helper(audio_path)
     if helper_error is None:
         return
 
-    fallback_error = _play_audio_with_system_command(audio_path)
-    if fallback_error is None:
-        return
-
-    raise RuntimeError(f"{helper_error}; fallback failed: {fallback_error}")
+    raise RuntimeError(f"{system_error}; fallback failed: {helper_error}")
 
 
 def _play_audio_with_python_helper(audio_path: str) -> str | None:
@@ -334,7 +331,7 @@ def cmd_voices_audition(args) -> None:
         prog.add_task("Synthesizing…", total=None)
 
         try:
-            result = kenkui.prepare_voice_preview(voice_name, text=text)
+            result = kenkui.prepare_voice_preview(voice_name, text=text, force=True)
         except Exception as exc:
             console.print(f"[red]Audition failed: {exc}[/red]")
             return
@@ -389,7 +386,7 @@ def _do_tui_audition(voice_name: str) -> None:
         prog.add_task("Synthesizing…", total=None)
 
         try:
-            result = kenkui.prepare_voice_preview(voice_name, text=DEFAULT_AUDITION_TEXT)
+            result = kenkui.prepare_voice_preview(voice_name, text=DEFAULT_AUDITION_TEXT, force=True)
         except Exception as exc:
             console.print(f"[red]Audition failed: {exc}[/red]")
             return

@@ -12,11 +12,8 @@ import json
 import shutil
 from pathlib import Path
 
-from rich.console import Console
-
 from .. import kenkui_api
-
-console = Console()
+from ..console import console
 
 
 # ---------------------------------------------------------------------------

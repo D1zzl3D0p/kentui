@@ -8,9 +8,7 @@ Used by the top-level system menu via ``cmd_voices_menu()``.
 
 from __future__ import annotations
 
-from rich.console import Console
-
-console = Console()
+from ..console import console
 
 
 # ---------------------------------------------------------------------------

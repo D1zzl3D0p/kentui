@@ -68,9 +68,9 @@ class TestCmdVoicesList:
         with patch("kentui.kenkui_api.list_voices", return_value=voices):
             cmd_voices_list(Namespace(gender=None, accent=None, dataset=None, source=None))
 
-        out, _ = capsys.readouterr()
-        assert "alba" in out
-        assert "cosette" in out
+        _, err = capsys.readouterr()
+        assert "alba" in err
+        assert "cosette" in err
 
     def test_no_voices_prints_warning(self, capsys):
         from kentui.cli.voices import cmd_voices_list
@@ -78,8 +78,8 @@ class TestCmdVoicesList:
         with patch("kentui.kenkui_api.list_voices", return_value=[]):
             cmd_voices_list(Namespace(gender=None, accent=None, dataset=None, source=None))
 
-        out, _ = capsys.readouterr()
-        assert "No voices match" in out
+        _, err = capsys.readouterr()
+        assert "No voices match" in err
 
     def test_passes_filters_to_kenkui(self):
         from kentui.cli.voices import cmd_voices_list
@@ -104,9 +104,9 @@ class TestCmdVoicesExclude:
         with patch("kentui.kenkui_api.set_voice_pool_enabled", return_value=mock_result):
             cmd_voices_exclude(Namespace(voice="alba"))
 
-        out, _ = capsys.readouterr()
-        assert "alba" in out
-        assert "excluded" in out.lower()
+        _, err = capsys.readouterr()
+        assert "alba" in err
+        assert "excluded" in err.lower()
 
     def test_exclude_prints_warning_when_pool_depleted(self, capsys):
         from kentui.cli.voices import cmd_voices_exclude
@@ -120,8 +120,8 @@ class TestCmdVoicesExclude:
         with patch("kentui.kenkui_api.set_voice_pool_enabled", return_value=mock_result):
             cmd_voices_exclude(Namespace(voice="alba"))
 
-        out, _ = capsys.readouterr()
-        assert "Warning" in out or "warning" in out.lower() or "All Female" in out
+        _, err = capsys.readouterr()
+        assert "Warning" in err or "warning" in err.lower() or "All Female" in err
 
 
 class TestCmdVoicesInclude:
@@ -133,9 +133,9 @@ class TestCmdVoicesInclude:
         with patch("kentui.kenkui_api.set_voice_pool_enabled", return_value=mock_result):
             cmd_voices_include(Namespace(voice="alba"))
 
-        out, _ = capsys.readouterr()
-        assert "alba" in out
-        assert "restored" in out.lower()
+        _, err = capsys.readouterr()
+        assert "alba" in err
+        assert "restored" in err.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -151,12 +151,13 @@ class TestCmdVoicesAudition:
         mock_result = AudioPreviewResult(voice_id="alba", audio_path="/tmp/preview.wav", duration_ms=3000)
 
         with (
-            patch("kentui.kenkui_api.prepare_voice_preview", return_value=mock_result),
+            patch("kentui.kenkui_api.prepare_voice_preview", return_value=mock_result) as mock_prep,
             patch("kentui.cli.voices._play_audio") as mock_play,
         ):
             cmd_voices_audition(Namespace(voice="alba", text=None))
 
         mock_play.assert_called_once_with("/tmp/preview.wav")
+        assert mock_prep.call_args[1].get("force") is True
 
     def test_audition_repairs_missing_compiled_catalog(self, monkeypatch):
         from kentui import kenkui_api
@@ -174,7 +175,7 @@ class TestCmdVoicesAudition:
             "download_voice",
             lambda progress_callback=None: calls.append(progress_callback) or download_result,
         )
-        monkeypatch.setattr(kenkui_api, "prepare_voice_preview", lambda voice, text=None: mock_result)
+        monkeypatch.setattr(kenkui_api, "prepare_voice_preview", lambda voice, text=None, force=False: mock_result)
 
         with patch("kentui.cli.voices._play_audio") as mock_play:
             cmd_voices_audition(Namespace(voice="compiled_voice", text=None))
@@ -197,6 +198,7 @@ class TestCmdVoicesAudition:
 
         mock_aud.assert_called_once()
         assert mock_aud.call_args[1]["text"] == custom_text or mock_aud.call_args[0][1] == custom_text
+        assert mock_aud.call_args[1].get("force") is True
 
     def test_play_audio_uses_simpleaudio(self, monkeypatch):
         from kentui.cli.audio_player import play
@@ -224,21 +226,24 @@ class TestCmdVoicesAudition:
 
         assert calls == [("from_wave_file", "/tmp/preview.wav"), "play", "wait_done"]
 
-    def test_play_audio_runs_isolated_helper(self):
+    def test_play_audio_uses_system_command(self):
         from kentui.cli.voices import _play_audio
 
-        with patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as mock_run:
+        with (
+            patch("subprocess.run", return_value=SimpleNamespace(returncode=0, stderr="", stdout="")) as mock_run,
+            patch("kentui.cli.voices._system_audio_command", return_value=["afplay", "/tmp/preview.wav"]),
+        ):
             _play_audio("/tmp/preview.wav")
 
         command = mock_run.call_args[0][0]
-        assert command[1:4] == ["-m", "kentui.cli.audio_player", "/tmp/preview.wav"]
+        assert command == ["afplay", "/tmp/preview.wav"]
 
-    def test_play_audio_falls_back_when_helper_fails(self):
+    def test_play_audio_falls_back_to_helper_when_system_fails(self):
         from kentui.cli.voices import _play_audio
 
         results = [
-            SimpleNamespace(returncode=-11, stderr="", stdout=""),
-            SimpleNamespace(returncode=0, stderr="", stdout=""),
+            SimpleNamespace(returncode=-11, stderr="", stdout=""),  # system command fails
+            SimpleNamespace(returncode=0, stderr="", stdout=""),    # Python helper succeeds
         ]
 
         with (
@@ -248,7 +253,9 @@ class TestCmdVoicesAudition:
             _play_audio("/tmp/preview.wav")
 
         assert mock_run.call_count == 2
-        assert mock_run.call_args_list[1][0][0] == ["afplay", "/tmp/preview.wav"]
+        assert mock_run.call_args_list[0][0][0] == ["afplay", "/tmp/preview.wav"]
+        helper_cmd = mock_run.call_args_list[1][0][0]
+        assert helper_cmd[1:4] == ["-m", "kentui.cli.audio_player", "/tmp/preview.wav"]
 
     def test_play_audio_reports_when_helper_and_fallback_fail(self):
         from kentui.cli.voices import _play_audio
@@ -282,8 +289,8 @@ class TestVoicesInteractive:
         with patch("kentui.kenkui_api.list_voices", return_value=voices):
             _voices_interactive()
 
-        out, _ = capsys.readouterr()
-        assert "alba" in out
+        _, err = capsys.readouterr()
+        assert "alba" in err
 
     def test_shows_dim_message_when_no_voices(self, capsys):
         from kentui.cli.voices import _voices_interactive
@@ -291,8 +298,8 @@ class TestVoicesInteractive:
         with patch("kentui.kenkui_api.list_voices", return_value=[]):
             _voices_interactive()
 
-        out, _ = capsys.readouterr()
-        assert "No voices available" in out
+        _, err = capsys.readouterr()
+        assert "No voices available" in err
 
     def test_handles_kenkui_exception_gracefully(self, capsys):
         from kentui.cli.voices import _voices_interactive
@@ -300,8 +307,8 @@ class TestVoicesInteractive:
         with patch("kentui.kenkui_api.list_voices", side_effect=RuntimeError("disk failure")):
             _voices_interactive()
 
-        out, _ = capsys.readouterr()
-        assert "Could not load voices" in out or "disk failure" in out
+        _, err = capsys.readouterr()
+        assert "Could not load voices" in err or "disk failure" in err
 
 
 # ---------------------------------------------------------------------------
@@ -432,5 +439,5 @@ class TestCmdVoicesDownload:
             result = cmd_voices_download(Namespace(force=False))
 
         assert result == 1
-        out, _ = capsys.readouterr()
-        assert "Network error" in out
+        _, err = capsys.readouterr()
+        assert "Network error" in err

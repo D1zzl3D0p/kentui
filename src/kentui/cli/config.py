@@ -13,10 +13,9 @@ from __future__ import annotations
 
 import multiprocessing
 
-from rich.console import Console
 from rich.table import Table
 
-console = Console()
+from ..console import console
 
 
 def _cmd_config_set(args) -> int:

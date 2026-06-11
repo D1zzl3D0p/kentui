@@ -22,10 +22,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
-from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn, TimeRemainingColumn
 from rich.table import Table
 
+from ..console import console
 from .progress import KentuiEtaColumn, KentuiEtaEstimator, progress_percent, update_task_from_event
 
 
@@ -37,8 +37,6 @@ from .progress import KentuiEtaColumn, KentuiEtaEstimator, progress_percent, upd
 def _wizard_execute(prompt):
     """Execute an InquirerPy prompt and return its value."""
     return prompt.execute()
-
-console = Console()
 
 
 # ---------------------------------------------------------------------------
