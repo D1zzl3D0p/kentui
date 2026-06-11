@@ -88,6 +88,18 @@ def supported_ebook_extensions() -> frozenset[str]:
     return frozenset(Registry.supported_extensions())
 
 
+def setup_logging(name: str = "tui") -> None:
+    """Initialise kenkui's rotating file logger.
+
+    Thin wrapper so that ``__main__`` can call kenkui's log initialisation
+    without importing ``kenkui.log`` directly (which would violate the
+    single-boundary rule enforced by test_kenkui_api_boundary).
+    """
+    from kenkui.log import setup_logging as _setup  # noqa: PLC0415
+
+    _setup(name)
+
+
 def __getattr__(name: str) -> Any:
     """Resolve supported kenkui exports lazily.
 

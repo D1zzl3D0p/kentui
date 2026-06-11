@@ -214,10 +214,22 @@ def main() -> None:
     from rich.logging import RichHandler
     from kentui.console import console
 
-    # Activate kenkui's rotating file logging to $XDG_STATE_HOME/kenkui/
+    # Step 1: Activate kenkui rotating file logging ($XDG_STATE_HOME/kenkui/kenkui-tui.log)
     if not os.environ.get("KENKUI_LOG_FILE"):
         os.environ["KENKUI_LOG_FILE"] = "1"
 
+    # Step 2: Initialize kenkui file logging first — it removes all existing handlers
+    # and installs the RotatingFileHandler on the root logger at DEBUG level.
+    try:
+        from kentui.kenkui_api import setup_logging as _kenkui_setup_logging
+        _kenkui_setup_logging("tui")
+    except Exception:
+        # If kenkui logging init fails, fall back to a null handler
+        logging.getLogger().addHandler(logging.NullHandler())
+
+    # Step 3: Add RichHandler on top of kenkui's file handler.
+    # Root is already at DEBUG (set by kenkui). RichHandler filters to WARNING
+    # (or DEBUG in --verbose mode) so only important messages reach the terminal.
     level = logging.DEBUG if getattr(args, "verbose", False) else logging.WARNING
     rich_handler = RichHandler(
         console=console,
@@ -227,13 +239,7 @@ def main() -> None:
         log_time_format="[%H:%M:%S]",
     )
     rich_handler.setLevel(level)
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format="%(message)s",
-        datefmt="[%H:%M:%S]",
-        handlers=[rich_handler],
-        force=True,
-    )
+    logging.getLogger().addHandler(rich_handler)
 
     command = getattr(args, "command", None)
 
