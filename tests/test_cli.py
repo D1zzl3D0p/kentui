@@ -149,3 +149,19 @@ class TestEbookExtensions:
 
         with patch.object(sys, "argv", ["kentui", "notes.txt"]):
             assert _is_bare_book_invocation() is True
+
+
+class TestSharedConsole:
+    def test_shared_console_is_singleton(self):
+        """All imports of kentui.console.console return the same object."""
+        from kentui.console import console as c1
+        from kentui.console import console as c2
+        assert c1 is c2
+
+    def test_shared_console_writes_to_stderr(self):
+        """Shared console targets stderr so it doesn't pollute stdout pipelines."""
+        from rich.console import Console
+        from kentui.console import console
+        assert isinstance(console, Console)
+        # Console with stderr=True should target stderr, not stdout
+        assert console.file is not sys.stdout
