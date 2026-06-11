@@ -8,4 +8,4 @@ except importlib.metadata.PackageNotFoundError:
     __version__ = "0.2.0"
 
 __author__ = "Sumner MacArthur"
-__license__ = "GPL-3.0"
+__license__ = "MIT"
