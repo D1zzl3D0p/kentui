@@ -151,6 +151,30 @@ class TestEbookExtensions:
             assert _is_bare_book_invocation() is True
 
 
+def test_main_logging_uses_rich_handler(monkeypatch):
+    """main() must configure a RichHandler, not a plain StreamHandler."""
+    import logging
+    import sys
+    from unittest.mock import patch
+
+    # Reset root logger handlers before test
+    root = logging.getLogger()
+    for h in list(root.handlers):
+        root.removeHandler(h)
+
+    monkeypatch.setattr(sys, "argv", ["kentui", "--help"])
+    with patch("sys.exit"):
+        try:
+            from kentui.__main__ import main
+            main()
+        except (SystemExit, Exception):
+            pass
+
+    from rich.logging import RichHandler
+    rich_handlers = [h for h in logging.getLogger().handlers if isinstance(h, RichHandler)]
+    assert rich_handlers, "Expected at least one RichHandler on root logger after main()"
+
+
 class TestSharedConsole:
     def test_shared_console_is_singleton(self):
         """All imports of kentui.console.console return the same object."""

@@ -40,7 +40,6 @@ DEFAULT_PORT = 45365
 
 def _add_common_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verbose", action="store_true", help="Enable DEBUG logging.")
-    parser.add_argument("--log-file", default=None, metavar="PATH")
     parser.add_argument(
         "-c",
         "--config",
@@ -170,7 +169,7 @@ def _is_bare_book_invocation() -> bool:
             skip_next_value = False
             continue
         if arg.startswith("-"):
-            if arg in {"-c", "--config", "-o", "--output", "--log-file"}:
+            if arg in {"-c", "--config", "-o", "--output"}:
                 skip_next_value = True
             continue
         if arg in command_names:
@@ -181,11 +180,10 @@ def _is_bare_book_invocation() -> bool:
 
 def _ensure_voices() -> None:
     """Download compiled voices on first run if not present."""
-    from rich.console import Console
     from rich.panel import Panel
+    from kentui.console import console
     from . import kenkui_api
 
-    console = Console()
     try:
         if not kenkui_api.compiled_voices_available():
             console.print(Panel(
@@ -212,13 +210,29 @@ def main() -> None:
         parser = _build_parser()
         args = parser.parse_args()
 
-    handlers: list[logging.Handler] = [logging.StreamHandler(sys.stderr)]
-    if getattr(args, "log_file", None):
-        handlers.append(logging.FileHandler(args.log_file))
+    import os
+    from rich.logging import RichHandler
+    from kentui.console import console
+
+    # Activate kenkui's rotating file logging to $XDG_STATE_HOME/kenkui/
+    if not os.environ.get("KENKUI_LOG_FILE"):
+        os.environ["KENKUI_LOG_FILE"] = "1"
+
+    level = logging.DEBUG if getattr(args, "verbose", False) else logging.WARNING
+    rich_handler = RichHandler(
+        console=console,
+        show_path=False,
+        rich_tracebacks=True,
+        tracebacks_show_locals=False,
+        log_time_format="[%H:%M:%S]",
+    )
+    rich_handler.setLevel(level)
     logging.basicConfig(
-        level=logging.DEBUG if getattr(args, "verbose", False) else logging.WARNING,
-        format="%(levelname)s [%(name)s] %(message)s",
-        handlers=handlers,
+        level=logging.DEBUG,
+        format="%(message)s",
+        datefmt="[%H:%M:%S]",
+        handlers=[rich_handler],
+        force=True,
     )
 
     command = getattr(args, "command", None)
