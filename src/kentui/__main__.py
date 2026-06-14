@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import multiprocessing
+import argparse
 import sys
 from pathlib import Path
 
@@ -26,8 +27,6 @@ if __name__ == "__main__":
         multiprocessing.set_start_method("spawn", force=True)
     except RuntimeError:
         pass
-
-import argparse
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 45365
@@ -226,6 +225,8 @@ def main() -> None:
     except Exception:
         # If kenkui logging init fails, fall back to a null handler
         logging.getLogger().addHandler(logging.NullHandler())
+
+    logging.captureWarnings(True)
 
     # Step 3: Add RichHandler on top of kenkui's file handler.
     # Root is already at DEBUG (set by kenkui). RichHandler filters to WARNING

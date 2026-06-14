@@ -166,3 +166,32 @@ def test_generate_uses_configured_default_output_dir(tmp_path, monkeypatch):
 
     assert steps._cmd_generate(book, None, None) == 0
     assert captured["job_kwargs"]["output_path"] == str(output_dir)
+
+
+def test_cmd_step_reports_missing_book_via_shared_console(tmp_path, monkeypatch):
+    from kentui.cli import steps
+
+    book = tmp_path / "missing.epub"
+    calls = []
+    monkeypatch.setattr(steps.console, "print", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    args = SimpleNamespace(book=book, config=None, output=None)
+
+    assert steps.cmd_step("parse", args) == 1
+    assert calls
+    assert "Error: file not found:" in str(calls[0][0][0])
+
+
+def test_cmd_step_reports_unknown_step_via_shared_console(tmp_path, monkeypatch):
+    from kentui.cli import steps
+
+    book = tmp_path / "book.epub"
+    book.write_bytes(b"fake")
+    calls = []
+    monkeypatch.setattr(steps.console, "print", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    args = SimpleNamespace(book=book, config=None, output=None)
+
+    assert steps.cmd_step("bogus", args) == 1
+    assert calls
+    assert "Unknown step: bogus" in str(calls[0][0][0])

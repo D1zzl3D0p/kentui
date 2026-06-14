@@ -1,7 +1,6 @@
 """Steps CLI — parse / attribute / generate pipeline commands calling kenkui directly."""
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from ..console import console
@@ -11,7 +10,7 @@ def cmd_step(command: str, args) -> int:
     """Dispatch a single pipeline step command."""
     book: Path = args.book
     if not book.exists():
-        print(f"Error: file not found: {book}", file=sys.stderr)
+        console.print(f"[red]Error: file not found: {book}[/red]")
         return 1
 
     config_path = getattr(args, "config", None)
@@ -26,7 +25,7 @@ def cmd_step(command: str, args) -> int:
     elif command == "generate":
         return _cmd_generate(book, config_path, output)
     else:
-        print(f"Unknown step: {command}", file=sys.stderr)
+        console.print(f"[red]Unknown step: {command}[/red]")
         return 1
 
 

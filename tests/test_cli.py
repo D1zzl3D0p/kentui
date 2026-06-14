@@ -175,6 +175,51 @@ def test_main_logging_uses_rich_handler(monkeypatch):
     assert rich_handlers, "Expected at least one RichHandler on root logger after main()"
 
 
+def test_main_captures_warnings_into_logging():
+    import subprocess
+    import textwrap
+
+    script = textwrap.dedent(
+        f"""
+        import logging
+        import sys
+        import warnings
+
+        sys.path.insert(0, {str(_SRC_DIR)!r})
+
+        import kentui.__main__ as main
+        from kentui import kenkui_api
+        from kentui.cli import config
+
+        class Capture(logging.Handler):
+            def emit(self, record):
+                print(f"{{record.name}}:{{record.getMessage()}}")
+
+        root = logging.getLogger()
+        root.handlers[:] = [Capture()]
+        root.setLevel(logging.WARNING)
+
+        kenkui_api.setup_logging = lambda name="tui": None
+        config.cmd_config = lambda args: (warnings.warn("startup warning", UserWarning), 0)[1]
+        sys.argv = ["kentui", "config"]
+
+        main.main()
+        """
+    )
+
+    r = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=str(_PROJECT_ROOT),
+    )
+
+    assert r.returncode == 0
+    combined = r.stdout + r.stderr
+    assert "py.warnings" in combined
+    assert "startup warning" in combined
+
+
 class TestSharedConsole:
     def test_shared_console_is_singleton(self):
         """All imports of kentui.console.console return the same object."""
