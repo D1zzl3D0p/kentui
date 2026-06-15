@@ -95,6 +95,7 @@ def cmd_config(args) -> int:
     except Exception as exc:
         console.print(f"[red]Error loading config: {exc}[/red]")
         return 1
+    advanced_models = bool(getattr(args, "advanced_models", False))
 
     try:
         voices = kenkui.list_voices()
@@ -116,16 +117,22 @@ def cmd_config(args) -> int:
     ProviderCredentials = kenkui.ProviderCredentials
     load_provider_credentials = kenkui.load_provider_credentials
     save_provider_credentials = kenkui.save_provider_credentials
-    from .model_discovery import default_model_for_provider, model_choices
+    from .model_discovery import default_model_for_provider, model_choices, normalize_model_for_provider
     existing_creds = load_provider_credentials()
 
+    def _openrouter_strict_json(provider: str) -> bool:
+        if provider != "openrouter":
+            return False
+        if not advanced_models:
+            return True
+        show_all = inquirer.confirm(
+            message="Show OpenRouter models without strict JSON schema support?",
+            default=False,
+        ).execute()
+        return not show_all
+
     def _pick_model(provider: str, api_key: str) -> str:
-        require_strict_json_schema = False
-        if provider == "openrouter":
-            require_strict_json_schema = inquirer.confirm(
-                message="Only show OpenRouter models with strict JSON schema support?",
-                default=False,
-            ).execute()
+        require_strict_json_schema = _openrouter_strict_json(provider)
         choices = model_choices(
             provider,
             api_key,
@@ -140,11 +147,38 @@ def cmd_config(args) -> int:
                 default=default_model,
             ).execute()
             if selected_model != "__custom__":
-                return selected_model
-        return inquirer.text(
+                return normalize_model_for_provider(provider, selected_model)
+        model = inquirer.text(
             message="Default model:",
             default=default_model,
         ).execute().strip() or default_model
+        return normalize_model_for_provider(provider, model)
+
+    def _pick_review_model(provider: str, api_key: str, current_model: str) -> str:
+        choices = [{"name": "Disable resolver review", "value": ""}]
+        choices.extend(
+            model_choices(
+                provider,
+                api_key,
+                require_strict_json_schema=_openrouter_strict_json(provider),
+            )
+        )
+        if choices:
+            choices.append({"name": "Enter model ID manually…", "value": "__custom__"})
+            values = {choice["value"] for choice in choices}
+            selected_model = inquirer.fuzzy(
+                message="Attribution review model:",
+                choices=choices,
+                default=current_model if current_model in values else "",
+                instruction="(type to filter, Enter to select)",
+            ).execute()
+            if selected_model != "__custom__":
+                return normalize_model_for_provider(provider, selected_model)
+        model = inquirer.text(
+            message="Attribution review model (blank disables resolver review):",
+            default=current_model,
+        ).execute().strip()
+        return normalize_model_for_provider(provider, model)
 
     while True:
         configured = ", ".join(
@@ -410,6 +444,13 @@ def cmd_config(args) -> int:
         default=cfg.get("nlp_execution_mode", "local"),
     ).execute()
 
+    openrouter_discovery_concurrency = inquirer.text(
+        message="OpenRouter discovery concurrency [1-32]:",
+        default=str(cfg.get("nlp_openrouter_discovery_concurrency", 4)),
+        validate=_RangeValidator(min_val=1, max_val=32),
+        filter=lambda x: int(x.strip()),
+    ).execute()
+
     attribution_execution_mode = inquirer.select(
         message="Attribution execution mode (speaker attribution):",
         choices=execution_mode_choices,
@@ -423,36 +464,46 @@ def cmd_config(args) -> int:
         filter=lambda x: int(x.strip()),
     ).execute()
 
-    attribution_max_quotes_per_call = inquirer.text(
-        message="Max quotes per attribution call [0 = disabled]:",
-        default=str(cfg.get("nlp_attribution_max_quotes_per_call", 0)),
-        validate=_RangeValidator(min_val=0),
-        filter=lambda x: int(x.strip()),
-    ).execute()
+    attribution_max_quotes_per_call = 0
+    attribution_review_confidence = False
+    review_model = ""
+    nlp_confidence_threshold = 0
+    if advanced_models:
+        attribution_max_quotes_per_call = inquirer.text(
+            message="Max quotes per attribution call [0 = disabled]:",
+            default=str(cfg.get("nlp_attribution_max_quotes_per_call", 0)),
+            validate=_RangeValidator(min_val=0),
+            filter=lambda x: int(x.strip()),
+        ).execute()
 
-    attribution_review_confidence = inquirer.confirm(
-        message="Request/preserve confidence in attribution review schema?",
-        default=cfg.get("nlp_attribution_review_confidence", False),
-    ).execute()
+        attribution_review_confidence = inquirer.confirm(
+            message="Request/preserve confidence in attribution review schema?",
+            default=cfg.get("nlp_attribution_review_confidence", False),
+        ).execute()
 
-    review_model = (
-        inquirer.text(
-            message="Attribution review model (blank disables resolver review):",
-            default=cfg.get("nlp_review_model", ""),
+        review_provider = (
+            cfg.get("nlp_attribution_provider")
+            or cfg.get("nlp_provider")
+            or "ollama"
         )
-        .execute()
-        .strip()
-    )
+        review_api_key = ""
+        if review_provider in existing_creds:
+            review_api_key = existing_creds[review_provider].api_key
+        review_model = _pick_review_model(
+            review_provider,
+            review_api_key,
+            cfg.get("nlp_review_model", ""),
+        )
 
-    nlp_confidence_threshold = inquirer.text(
-        message=(
-            "Attribution confidence threshold [0–5] "
-            "(0=disabled; >0 re-attributes quotes below this confidence level):"
-        ),
-        default=str(cfg.get("nlp_confidence_threshold", 0)),
-        validate=_RangeValidator(min_val=0, max_val=5),
-        filter=lambda x: int(x.strip()),
-    ).execute()
+        nlp_confidence_threshold = inquirer.text(
+            message=(
+                "Attribution confidence threshold [0–5] "
+                "(0=disabled; >0 re-attributes quotes below this confidence level):"
+            ),
+            default=str(cfg.get("nlp_confidence_threshold", 0)),
+            validate=_RangeValidator(min_val=0, max_val=5),
+            filter=lambda x: int(x.strip()),
+        ).execute()
 
     console.print("\n[bold cyan]── Text Preprocessing ──[/bold cyan]")
 
@@ -677,12 +728,14 @@ def cmd_config(args) -> int:
     tbl.add_row("NLP model", nlp_model)
     tbl.add_row("NLP roster model", nlp_roster_model or f"(same as NLP model: {nlp_model})")
     tbl.add_row("NLP execution mode", nlp_execution_mode)
+    tbl.add_row("OpenRouter discovery concurrency", str(openrouter_discovery_concurrency))
     tbl.add_row("Attribution execution mode", attribution_execution_mode)
     tbl.add_row("OpenRouter concurrency", str(openrouter_attribution_concurrency))
-    tbl.add_row("Attribution quote cap", str(attribution_max_quotes_per_call))
-    tbl.add_row("Attribution confidence", "yes" if attribution_review_confidence else "no")
-    tbl.add_row("Attribution review model", review_model or "(disabled)")
-    tbl.add_row("Attribution confidence threshold", str(nlp_confidence_threshold) if nlp_confidence_threshold else "0 (disabled)")
+    if advanced_models:
+        tbl.add_row("Attribution quote cap", str(attribution_max_quotes_per_call))
+        tbl.add_row("Attribution confidence", "yes" if attribution_review_confidence else "no")
+        tbl.add_row("Attribution review model", review_model or "(disabled)")
+        tbl.add_row("Attribution confidence threshold", str(nlp_confidence_threshold) if nlp_confidence_threshold else "0 (disabled)")
     tbl.add_row("Apostrophe mode", apostrophe_mode)
     tbl.add_row("Credits chapter", "on" if credits_enabled else "off")
     tbl.add_row("Post-processing", "on" if post_processing["enabled"] else "off")
@@ -721,6 +774,7 @@ def cmd_config(args) -> int:
         "nlp_model": nlp_model,
         "nlp_roster_model": nlp_roster_model,
         "nlp_execution_mode": nlp_execution_mode,
+        "nlp_openrouter_discovery_concurrency": int(openrouter_discovery_concurrency),
         "attribution_execution_mode": attribution_execution_mode,
         "nlp_openrouter_attribution_concurrency": int(openrouter_attribution_concurrency),
         "nlp_attribution_max_quotes_per_call": int(attribution_max_quotes_per_call),

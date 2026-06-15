@@ -87,6 +87,17 @@ class TestStepSummaryCharacters:
         result = _step_summary_characters(state, self._make_config())
         assert result == "auto · Anthropic · claude-haiku-4-5-20251001"
 
+    def test_openrouter_shows_concurrency(self):
+        from kentui.cli.add import _step_summary_characters
+        state = {
+            "job_character_discovery_method": "llm",
+            "job_nlp_provider": "openrouter",
+            "job_nlp_model": "openai/gpt-4.1-mini",
+            "job_openrouter_discovery_concurrency": 6,
+        }
+        result = _step_summary_characters(state, self._make_config("openrouter", "openai/gpt-4.1-mini"))
+        assert result == "llm · Openrouter · gpt-4.1-mini · x6"
+
     def test_booknlp_method(self):
         from kentui.cli.add import _step_summary_characters
         state = {
@@ -191,7 +202,7 @@ def test_prompt_nlp_model_uses_fuzzy_catalog(monkeypatch):
 
     def fake_confirm(**kwargs):
         confirms.append(kwargs)
-        return _Prompt(True)
+        return _Prompt(False)
 
     monkeypatch.setitem(
         sys.modules,
@@ -216,17 +227,58 @@ def test_prompt_nlp_model_uses_fuzzy_catalog(monkeypatch):
         fake_model_choices,
     )
 
-    result = add._prompt_nlp_model("openrouter", "openai/gpt-4o")
+    result = add._prompt_nlp_model(
+        "openrouter",
+        "openai/gpt-4o",
+        purpose="Quote attribution",
+        allow_non_json_models=True,
+    )
 
     assert result == "anthropic/claude-sonnet"
-    assert captured["message"] == "Model for openrouter:"
+    assert captured["message"] == "Quote attribution model for openrouter:"
     assert captured["default"] == "openai/gpt-4o"
     assert captured["instruction"] == "(type to filter, Enter to select)"
     assert captured["choices"][-1] == {"name": "Custom model ID…", "value": "__custom__"}
     assert confirms == [
         {
-            "message": "Only show OpenRouter models with strict JSON schema support?",
+            "message": "Show OpenRouter models without strict JSON schema support?",
             "default": False,
         }
     ]
     assert catalog_call["require_strict_json_schema"] is True
+
+
+def test_prompt_nlp_model_requires_openrouter_json_by_default(monkeypatch):
+    from kentui.cli import add
+    from kentui import kenkui_api
+
+    captured = {}
+
+    class _Prompt:
+        def __init__(self, value):
+            self.value = value
+
+        def execute(self):
+            return self.value
+
+    def fake_fuzzy(**kwargs):
+        return _Prompt("openai/gpt-4o")
+
+    def fake_confirm(**kwargs):
+        raise AssertionError("normal model picker should not ask to include non-JSON models")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "InquirerPy",
+        SimpleNamespace(inquirer=SimpleNamespace(fuzzy=fake_fuzzy, confirm=fake_confirm)),
+    )
+    monkeypatch.setattr(kenkui_api, "load_provider_credentials", lambda: {})
+
+    def fake_model_choices(provider, api_key, *, require_strict_json_schema=False):
+        captured["require_strict_json_schema"] = require_strict_json_schema
+        return [{"name": "OpenAI GPT-4o", "value": "openai/gpt-4o"}]
+
+    monkeypatch.setattr("kentui.cli.model_discovery.model_choices", fake_model_choices)
+
+    assert add._prompt_nlp_model("openrouter", "openai/gpt-4o") == "openai/gpt-4o"
+    assert captured["require_strict_json_schema"] is True

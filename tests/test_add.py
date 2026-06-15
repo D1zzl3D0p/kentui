@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from types import SimpleNamespace
+import sys
 from unittest.mock import MagicMock, patch
 
 
@@ -71,20 +73,18 @@ class TestOutputDefaults:
         assert state["output_dir"] == str(configured_output)
         assert state_source(state, "output_dir") == "config"
 
-    def test_interactive_state_uses_profile_output_as_explicit_override(self, fake_epub, tmp_path):
+    def test_interactive_state_ignores_profile_output_dir(self, fake_epub, tmp_path):
         from kenkui.models import AppConfig
         from kentui.cli.state import init_confirmation_state, state_source
-
-        profile_output = tmp_path / "profile-output"
 
         state = init_confirmation_state(
             fake_epub,
             AppConfig(default_output_dir=tmp_path / "configured-output"),
-            {"output_dir": str(profile_output)},
+            {"output_dir": str(tmp_path / "profile-output")},
         )
 
-        assert state["output_dir"] == str(profile_output)
-        assert state_source(state, "output_dir") == "last run"
+        assert state["output_dir"] == str(tmp_path / "configured-output")
+        assert state_source(state, "output_dir") == "config"
 
     def test_cli_output_override_wins_over_profile_and_config(self, fake_epub, tmp_path):
         from kenkui.models import AppConfig
@@ -148,6 +148,15 @@ class TestOutputDefaults:
 
 
 class TestAttributionConcurrencyState:
+    def test_state_defaults_to_config_openrouter_discovery_concurrency(self, fake_epub):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state
+
+        app_config = AppConfig(nlp_openrouter_discovery_concurrency=7)
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        assert state["job_openrouter_discovery_concurrency"] == 7
+
     def test_state_defaults_to_config_openrouter_concurrency(self, fake_epub):
         from kenkui.models import AppConfig
         from kentui.cli.state import init_confirmation_state
@@ -176,7 +185,26 @@ class TestAttributionConcurrencyState:
         assert profile["job_openrouter_attribution_concurrency"] == 12
         assert kwargs["job_openrouter_attribution_concurrency"] == 12
 
-    def test_advanced_attribution_state_defaults_to_config(self, fake_epub):
+    def test_profile_openrouter_discovery_concurrency_round_trips_to_job_kwargs(self, fake_epub):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import (
+            build_job_kwargs_from_state,
+            confirmation_state_to_profile,
+            init_confirmation_state,
+        )
+
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(),
+            {"job_openrouter_discovery_concurrency": 6},
+        )
+        profile = confirmation_state_to_profile(state)
+        kwargs = build_job_kwargs_from_state(state)
+
+        assert profile["job_openrouter_discovery_concurrency"] == 6
+        assert kwargs["job_openrouter_discovery_concurrency"] == 6
+
+    def test_advanced_attribution_state_defaults_are_safe(self, fake_epub):
         from kenkui.models import AppConfig
         from kentui.cli.state import init_confirmation_state
 
@@ -187,9 +215,9 @@ class TestAttributionConcurrencyState:
         )
         state = init_confirmation_state(fake_epub, app_config, {})
 
-        assert state["job_attribution_max_quotes_per_call"] == 20
-        assert state["job_attribution_review_confidence"] is True
-        assert state["job_attribution_review_model"] == "reviewer"
+        assert state["job_attribution_max_quotes_per_call"] == 0
+        assert state["job_attribution_review_confidence"] is False
+        assert state["job_attribution_review_model"] == ""
 
     def test_advanced_attribution_profile_round_trips_to_job_kwargs(self, fake_epub):
         from kenkui.models import AppConfig
@@ -218,7 +246,95 @@ class TestAttributionConcurrencyState:
         assert kwargs["job_attribution_review_confidence"] is True
         assert kwargs["job_attribution_review_model"] == "reviewer-small"
 
-    def test_attribution_step_persists_advanced_defaults_from_config(self, fake_epub, monkeypatch):
+    def test_series_profile_round_trips_to_job_kwargs(self, fake_epub, monkeypatch):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import (
+            build_job_kwargs_from_state,
+            confirmation_state_to_profile,
+            init_confirmation_state,
+        )
+
+        monkeypatch.setattr(
+            "kentui.kenkui_api.load_local_series",
+            lambda slug: SimpleNamespace(name="The Books", slug=slug),
+        )
+
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(),
+            {"series_slug": "the-books"},
+        )
+        profile = confirmation_state_to_profile(state)
+        kwargs = build_job_kwargs_from_state(state)
+
+        assert state["series_slug"] == "the-books"
+        assert state["_series_manifest"].name == "The Books"
+        assert profile["series_slug"] == "the-books"
+        assert profile["series_name"] == "The Books"
+        assert kwargs["series_slug"] == "the-books"
+
+    def test_series_profile_preserves_unsaved_series_name(self, fake_epub, monkeypatch):
+        from kenkui.models import AppConfig
+        from kentui.cli.state import init_confirmation_state
+
+        def missing_series(_slug):
+            raise FileNotFoundError
+
+        monkeypatch.setattr("kentui.kenkui_api.load_local_series", missing_series)
+
+        state = init_confirmation_state(
+            fake_epub,
+            AppConfig(),
+            {"series_slug": "new-series", "series_name": "New Series"},
+        )
+
+        assert state["series_slug"] == "new-series"
+        assert state["_series_manifest"].name == "New Series"
+
+    def test_step_characters_prompts_and_saves_openrouter_discovery_concurrency(self, fake_epub, monkeypatch):
+        from kenkui.models import AppConfig
+        from kentui.cli.add import _step_characters
+        from kentui.cli.state import init_confirmation_state
+
+        app_config = AppConfig(
+            nlp_provider="openrouter",
+            nlp_model="openai/gpt-4.1-mini",
+            nlp_openrouter_discovery_concurrency=5,
+        )
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_nlp_backend",
+            lambda app_config, default_execution_mode="local", **_kwargs: (
+                "openrouter",
+                default_execution_mode,
+                "openai/gpt-4.1-mini",
+            ),
+        )
+        monkeypatch.setitem(
+            sys.modules,
+            "InquirerPy",
+            SimpleNamespace(
+                inquirer=SimpleNamespace(
+                    select=lambda **_kwargs: SimpleNamespace(value="llm"),
+                    text=lambda **_kwargs: SimpleNamespace(value=11),
+                )
+            ),
+        )
+        monkeypatch.setitem(
+            sys.modules,
+            "InquirerPy.base.control",
+            SimpleNamespace(Choice=lambda *args, **kwargs: SimpleNamespace(args=args, kwargs=kwargs)),
+        )
+        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda prompt: prompt.value)
+
+        updated = _step_characters(state, app_config)
+
+        assert updated["job_character_discovery_method"] == "llm"
+        assert updated["job_openrouter_discovery_concurrency"] == 11
+
+
+    def test_attribution_step_normal_mode_disables_advanced_options(self, fake_epub, monkeypatch):
         from kenkui.models import AppConfig
         from kentui.cli.add import _step_attribution
         from kentui.cli.state import init_confirmation_state
@@ -235,7 +351,7 @@ class TestAttributionConcurrencyState:
 
         monkeypatch.setattr(
             "kentui.cli.add._prompt_nlp_backend",
-            lambda app_config, default_execution_mode="local": (
+            lambda app_config, default_execution_mode="local", **_kwargs: (
                 "openrouter",
                 default_execution_mode,
                 "openai/gpt-4.1-mini",
@@ -246,24 +362,54 @@ class TestAttributionConcurrencyState:
             lambda app_config, current_value=None: current_value,
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_attribution_max_quotes_per_call",
-            lambda app_config, current_value=None: current_value,
-        )
-        monkeypatch.setattr(
-            "kentui.cli.add._prompt_attribution_review_confidence",
-            lambda app_config, current_value=None: current_value,
-        )
-        monkeypatch.setattr(
             "kentui.cli.add._prompt_attribution_review_model",
-            lambda app_config, current_value=None: current_value,
+            lambda app_config, current_value=None, **_kwargs: current_value or "",
         )
 
         updated = _step_attribution(state, app_config)
 
         assert updated["job_openrouter_attribution_concurrency"] == 9
-        assert updated["job_attribution_max_quotes_per_call"] == 20
-        assert updated["job_attribution_review_confidence"] is True
-        assert updated["job_attribution_review_model"] == "reviewer"
+        assert updated["job_attribution_max_quotes_per_call"] == 0
+        assert updated["job_attribution_review_confidence"] is False
+        assert updated["job_attribution_review_model"] == ""
+
+    def test_attribution_step_normal_mode_prompts_for_review_model(self, fake_epub, monkeypatch):
+        from kenkui.models import AppConfig
+        from kentui.cli.add import _step_attribution
+        from kentui.cli.state import init_confirmation_state
+
+        app_config = AppConfig(
+            nlp_provider="openrouter",
+            nlp_model="openai/gpt-4.1-mini",
+            nlp_openrouter_attribution_concurrency=9,
+            nlp_attribution_max_quotes_per_call=20,
+            nlp_attribution_review_confidence=True,
+            nlp_review_model="config-reviewer",
+        )
+        state = init_confirmation_state(fake_epub, app_config, {})
+
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_nlp_backend",
+            lambda app_config, default_execution_mode="local", **_kwargs: (
+                "openrouter",
+                default_execution_mode,
+                "openai/gpt-4.1-mini",
+            ),
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_openrouter_attribution_concurrency",
+            lambda app_config, current_value=None: current_value,
+        )
+        monkeypatch.setattr(
+            "kentui.cli.add._prompt_attribution_review_model",
+            lambda app_config, current_value=None, **_kwargs: "job-reviewer",
+        )
+
+        updated = _step_attribution(state, app_config)
+
+        assert updated["job_attribution_max_quotes_per_call"] == 0
+        assert updated["job_attribution_review_confidence"] is False
+        assert updated["job_attribution_review_model"] == "job-reviewer"
 
 
 # ---------------------------------------------------------------------------
@@ -330,6 +476,27 @@ class TestBuildProcessingConfig:
 
 
 class TestAttributionRuntimeKwargs:
+    def test_run_fast_scan_passes_openrouter_discovery_kwargs(self, fake_epub, monkeypatch):
+        from kentui import kenkui_api
+        from kentui.cli.add import _run_fast_scan
+
+        result = MagicMock(characters=[])
+        mock_scan = MagicMock(return_value=result)
+
+        monkeypatch.setattr(kenkui_api, "list_cached_rosters", MagicMock(return_value=[]))
+        monkeypatch.setattr(kenkui_api, "fast_scan", mock_scan)
+
+        _run_fast_scan(
+            fake_epub,
+            "llama3.2",
+            nlp_provider="openrouter",
+            discovery_method="llm",
+            openrouter_discovery_concurrency=6,
+            use_cache=False,
+        )
+
+        assert mock_scan.call_args.kwargs["openrouter_discovery_concurrency"] == 6
+
     def test_run_full_analysis_passes_advanced_attribution_kwargs(self, fake_epub, tmp_path, monkeypatch):
         from kentui import kenkui_api
         from kentui.cli.add import _run_full_analysis
@@ -337,23 +504,33 @@ class TestAttributionRuntimeKwargs:
         cache_path = tmp_path / "attr.json"
         result = MagicMock(chapters=[])
         mock_full = MagicMock(return_value=result)
+        mock_cache_path = MagicMock(return_value=cache_path)
+        mock_cache_result = MagicMock(return_value=cache_path)
 
-        monkeypatch.setattr(kenkui_api, "nlp_attribution_cache_path", lambda *_a, **_kw: cache_path)
+        monkeypatch.setattr(kenkui_api, "nlp_attribution_cache_path", mock_cache_path)
         monkeypatch.setattr(kenkui_api, "get_cached_nlp_result", MagicMock(return_value=None))
-        monkeypatch.setattr(kenkui_api, "cache_nlp_result", MagicMock(return_value=cache_path))
+        monkeypatch.setattr(kenkui_api, "cache_nlp_result", mock_cache_result)
         monkeypatch.setattr(kenkui_api, "full_analysis", mock_full)
 
         _run_full_analysis(
             fake_epub,
             "llama3.2",
+            attribution_provider="openrouter",
+            attribution_model="gpt-4.1-mini",
+            openrouter_discovery_concurrency=6,
             attribution_max_quotes_per_call=20,
             attribution_review_confidence=True,
             review_model="reviewer",
         )
 
+        assert mock_full.call_args.kwargs["openrouter_discovery_concurrency"] == 6
         assert mock_full.call_args.kwargs["attribution_max_quotes_per_call"] == 20
         assert mock_full.call_args.kwargs["attribution_review_confidence"] is True
         assert mock_full.call_args.kwargs["review_model"] == "reviewer"
+        assert mock_cache_path.call_args.args[1] == "openrouter"
+        assert mock_cache_path.call_args.args[2] == "gpt-4.1-mini"
+        assert mock_cache_result.call_args.kwargs["provider"] == "openrouter"
+        assert mock_cache_result.call_args.kwargs["model"] == "gpt-4.1-mini"
 
     def test_run_attribution_only_passes_advanced_attribution_kwargs(
         self, fake_epub, monkeypatch
@@ -363,20 +540,23 @@ class TestAttributionRuntimeKwargs:
 
         result = MagicMock(chapters=[])
         mock_attribute = MagicMock(return_value=result)
+        cache_path = fake_epub.with_suffix(".json")
+        cache_path.write_text("{}", encoding="utf-8")
+        mock_cache = MagicMock(return_value=cache_path)
+        mock_get = MagicMock(return_value=result)
 
         monkeypatch.setattr(kenkui_api, "load_chapters", MagicMock(return_value=[]))
         monkeypatch.setattr(kenkui_api, "attribute_only", mock_attribute)
-        monkeypatch.setattr(
-            kenkui_api,
-            "nlp_attribution_cache_path",
-            lambda *_a, **_kw: fake_epub.with_suffix(".json"),
-        )
+        monkeypatch.setattr(kenkui_api, "cache_nlp_result", mock_cache)
+        monkeypatch.setattr(kenkui_api, "get_cached_nlp_result", mock_get)
 
-        _run_attribution_only(
+        result_obj, cache_path = _run_attribution_only(
             fake_epub,
             MagicMock(),
             {"chapter_selection": {"preset": "content-only", "included": []}},
             "llama3.2",
+            attribution_provider="openrouter",
+            attribution_model="gpt-4.1-mini",
             attribution_max_quotes_per_call=12,
             attribution_review_confidence=True,
             review_model="reviewer-small",
@@ -385,6 +565,80 @@ class TestAttributionRuntimeKwargs:
         assert mock_attribute.call_args.kwargs["attribution_max_quotes_per_call"] == 12
         assert mock_attribute.call_args.kwargs["attribution_review_confidence"] is True
         assert mock_attribute.call_args.kwargs["review_model"] == "reviewer-small"
+        assert mock_attribute.call_args.kwargs["attribution_model"] == "gpt-4.1-mini"
+        assert mock_attribute.call_args.kwargs["use_cache"] is True
+        assert mock_cache.call_args.kwargs["provider"] == "openrouter"
+        assert mock_cache.call_args.kwargs["model"] == "gpt-4.1-mini"
+        assert mock_get.call_args.kwargs["provider"] == "openrouter"
+        assert mock_get.call_args.kwargs["model"] == "gpt-4.1-mini"
+        assert result_obj == result
+        assert cache_path == fake_epub.with_suffix(".json")
+
+    def test_run_attribution_only_returns_no_path_when_cache_verification_fails(
+        self, fake_epub, monkeypatch
+    ):
+        from kentui import kenkui_api
+        from kentui.cli.add import _run_attribution_only
+
+        result = MagicMock(chapters=[])
+
+        monkeypatch.setattr(kenkui_api, "load_chapters", MagicMock(return_value=[]))
+        monkeypatch.setattr(kenkui_api, "attribute_only", MagicMock(return_value=result))
+        monkeypatch.setattr(
+            kenkui_api,
+            "cache_nlp_result",
+            MagicMock(return_value=fake_epub.with_suffix(".json")),
+        )
+        monkeypatch.setattr(kenkui_api, "get_cached_nlp_result", MagicMock(return_value=None))
+
+        result_obj, cache_path = _run_attribution_only(
+            fake_epub,
+            MagicMock(),
+            {"chapter_selection": {"preset": "content-only", "included": []}},
+            "llama3.2",
+        )
+
+        assert result_obj == result
+        assert cache_path is None
+
+
+class TestAutoAssignVoices:
+    def test_advanced_assignment_uses_gender_pools_without_repeats_until_needed(
+        self, monkeypatch
+    ):
+        from kentui import kenkui_api
+        from kentui.cli import add
+
+        voices = [
+            SimpleNamespace(voice_id="narrator", gender="Female", pool_enabled=True),
+            SimpleNamespace(voice_id="m1", gender="Male", pool_enabled=True),
+            SimpleNamespace(voice_id="m2", gender="Male", pool_enabled=True),
+            SimpleNamespace(voice_id="f1", gender="Female", pool_enabled=True),
+            SimpleNamespace(voice_id="f2", gender="Female", pool_enabled=True),
+        ]
+        characters = [
+            SimpleNamespace(character_id="top_male", gender_pronoun="he", quote_count=100),
+            SimpleNamespace(character_id="second_male", gender_pronoun="he", quote_count=50),
+            SimpleNamespace(character_id="third_male", gender_pronoun="he", quote_count=1),
+            SimpleNamespace(character_id="top_female", gender_pronoun="she", quote_count=80),
+            SimpleNamespace(character_id="second_female", gender_pronoun="she", quote_count=40),
+        ]
+
+        class StableSystemRandom:
+            def shuffle(self, value):
+                return None
+
+        monkeypatch.setattr(kenkui_api, "list_voices", lambda: voices)
+        monkeypatch.setattr(add.random, "SystemRandom", StableSystemRandom)
+
+        assigned, conflicts = add._auto_assign_voices(characters, "narrator")
+
+        assert conflicts == []
+        assert assigned["top_male"] == "m1"
+        assert assigned["second_male"] == "m2"
+        assert assigned["third_male"] in {"m1", "m2"}
+        assert assigned["top_female"] == "f1"
+        assert assigned["second_female"] == "f2"
 
     def test_manual_chapter_selection_uses_index_filters(self, default_app_config, fake_epub):
         from kentui.cli.add import _build_processing_config

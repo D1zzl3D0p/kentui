@@ -66,6 +66,21 @@ def test_eta_estimator_uses_historical_tts_chars_per_second():
     assert estimator.estimate(_event(completed_units=0, total_units=1000)) == 20
 
 
+def test_eta_estimator_returns_unknown_for_overreported_incomplete_progress():
+    from kentui.cli.progress import KentuiEtaEstimator
+
+    estimator = KentuiEtaEstimator(records=[_record(duration_seconds=100.0, chars_per_second=50.0)])
+
+    assert estimator.estimate(_event(completed_units=1200, total_units=1000)) is None
+
+
+def test_progress_percent_does_not_show_complete_before_completed_event():
+    from kentui.cli.progress import progress_percent
+
+    assert progress_percent(_event(completed_units=1200, total_units=1000)) == 99.9
+    assert progress_percent(_event(status="completed", completed_units=1000, total_units=1000)) == 100.0
+
+
 def test_update_task_from_event_uses_structured_units():
     from kentui.cli.progress import update_task_from_event
 

@@ -88,6 +88,8 @@ class KentuiEtaEstimator:
 
     def _historical_eta(self, event: Any) -> float | None:
         remaining_units = event.total_units - event.completed_units
+        if event.total_units > 0 and remaining_units <= 0:
+            return None
         if event.stage == "tts_synthesis" and event.unit == "chars" and remaining_units > 0:
             tts_rate = self._historical_tts_rate(event)
             if tts_rate is not None:
@@ -152,7 +154,10 @@ def progress_percent(event: Any) -> float:
         if event.status == "completed":
             return 100.0
         return 0.0
-    return max(0.0, min(100.0, event.completed_units / event.total_units * 100))
+    percent = max(0.0, min(100.0, event.completed_units / event.total_units * 100))
+    if event.status != "completed" and percent >= 100.0:
+        return 99.9
+    return percent
 
 
 def update_task_from_event(progress: Any, task_id: Any, event: Any, *, fallback: str) -> None:

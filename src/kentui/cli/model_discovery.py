@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
@@ -47,6 +49,21 @@ DEFAULT_PROVIDER_MODELS: dict[str, list[str]] = {
 }
 
 _MODEL_LIST_TIMEOUT_SECONDS = 6
+_ANTHROPIC_CANONICAL_OPENROUTER_RE = re.compile(
+    r"^(?P<prefix>(?:openrouter/)?anthropic/)claude-"
+    r"(?P<major>\d+)\.(?P<minor>\d+)-(?P<name>[a-z][a-z0-9-]*)-(?P<date>\d{8})$"
+)
+_ANTHROPIC_FIRST_PARTY_RE = re.compile(
+    r"^(?P<prefix>(?:anthropic/)?)claude-"
+    r"(?P<major>\d+)\.(?P<minor>\d+)-(?P<name>[a-z][a-z0-9-]*)-(?P<date>\d{8})$"
+)
+_STRICT_JSON_SCHEMA_PARAMETERS = frozenset(
+    {
+        "response_format",
+        "structured_outputs",
+        "max_tokens",
+    }
+)
 
 
 class ModelDiscoveryError(RuntimeError):
@@ -70,6 +87,43 @@ def default_model_for_provider(provider: str) -> str:
 def fallback_models_for_provider(provider: str) -> list[str]:
     """Return curated defaults used when live discovery is unavailable."""
     return list(DEFAULT_PROVIDER_MODELS.get(provider, []))
+
+
+def normalize_model_for_provider(provider: str, model: str) -> str:
+    """Normalize known provider model aliases before passing them to kenkui.
+
+    OpenRouter exposes Anthropic canonical slugs like
+    ``anthropic/claude-4.5-sonnet-20250929`` alongside shorter model ids like
+    ``anthropic/claude-sonnet-4.5``. LiteLLM's OpenRouter integration expects
+    the shorter id for routing metadata, so normalize user-entered or restored
+    canonical slugs at the UI boundary.
+    """
+    normalized_provider = provider.lower().strip()
+    value = (model or "").strip()
+    if not value:
+        return value
+
+    if normalized_provider == "openrouter" or (
+        normalized_provider == "litellm" and value.startswith("openrouter/")
+    ):
+        match = _ANTHROPIC_CANONICAL_OPENROUTER_RE.match(value)
+        if match:
+            groups = match.groupdict()
+            return (
+                f"{groups['prefix']}claude-{groups['name']}-"
+                f"{groups['major']}.{groups['minor']}"
+            )
+
+    if normalized_provider in {"anthropic", "litellm"}:
+        match = _ANTHROPIC_FIRST_PARTY_RE.match(value)
+        if match:
+            groups = match.groupdict()
+            return (
+                f"{groups['prefix']}claude-{groups['name']}-"
+                f"{groups['major']}-{groups['minor']}-{groups['date']}"
+            )
+
+    return value
 
 
 def discover_models(provider: str, api_key: str = "") -> list[ModelCatalogEntry]:
@@ -121,8 +175,9 @@ def model_choices(
     """Build InquirerPy choices from live discovery with curated fallback."""
     entries: list[ModelCatalogEntry]
     try:
-        if provider.lower().strip() == "openrouter" and require_strict_json_schema:
-            entries = _discover_openrouter_models(
+        if provider.lower().strip() == "openrouter":
+            entries = _discover_openrouter_model_entries(
+                api_key,
                 require_strict_json_schema=require_strict_json_schema,
             )
         else:
@@ -150,30 +205,18 @@ def _request_json(url: str, headers: dict[str, str]) -> Any:
         raise ModelDiscoveryError(str(exc)) from exc
 
 
-def _discover_openrouter_models(*, require_strict_json_schema: bool) -> list[ModelCatalogEntry]:
-    from .. import kenkui_api as kenkui
-
-    try:
-        models = kenkui.search_openrouter_models(
-            require_strict_json_schema=require_strict_json_schema,
-            timeout=_MODEL_LIST_TIMEOUT_SECONDS,
-        )
-    except Exception as exc:
-        raise ModelDiscoveryError(str(exc)) from exc
-
-    entries: list[ModelCatalogEntry] = []
-    seen: set[str] = set()
-    for model in models:
-        model_id = getattr(model, "id", "")
-        if not isinstance(model_id, str) or not model_id or model_id in seen:
-            continue
-        seen.add(model_id)
-        name = getattr(model, "name", "")
-        label = f"{name} ({model_id})" if isinstance(name, str) and name and name != model_id else model_id
-        if getattr(model, "supports_strict_json_schema", False):
-            label = f"{label}  strict JSON"
-        entries.append(ModelCatalogEntry(id=model_id, label=label))
-    return entries
+def _discover_openrouter_model_entries(
+    api_key: str,
+    *,
+    require_strict_json_schema: bool,
+) -> list[ModelCatalogEntry]:
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    payload = _request_json("https://openrouter.ai/api/v1/models", headers)
+    return _parse_model_entries(
+        payload,
+        include_pricing=True,
+        require_strict_json_schema=require_strict_json_schema,
+    )
 
 
 def _sort_model_entries(entries: list[ModelCatalogEntry]) -> list[ModelCatalogEntry]:
@@ -194,11 +237,14 @@ def _parse_model_entries(
     *,
     strip_prefix: str = "",
     include_pricing: bool = False,
+    require_strict_json_schema: bool = False,
 ) -> list[ModelCatalogEntry]:
     raw_models = _model_items(payload)
     entries: list[ModelCatalogEntry] = []
     seen: set[str] = set()
     for item in raw_models:
+        if require_strict_json_schema and not _supports_strict_json_schema(item):
+            continue
         model_id = _model_id(item)
         if not model_id:
             continue
@@ -208,6 +254,8 @@ def _parse_model_entries(
             continue
         seen.add(model_id)
         label = _model_label(item, model_id, include_pricing=include_pricing)
+        if _supports_strict_json_schema(item):
+            label = f"{label}  strict JSON"
         entries.append(ModelCatalogEntry(id=model_id, label=label))
     return entries
 
@@ -243,5 +291,27 @@ def _model_label(item: Any, model_id: str, *, include_pricing: bool) -> str:
             prompt = pricing.get("prompt")
             completion = pricing.get("completion")
             if isinstance(prompt, str) and isinstance(completion, str):
-                label = f"{label}  ${prompt}/in ${completion}/out"
+                label = (
+                    f"{label}  "
+                    f"{_format_mtok_price(prompt)}/MTok in "
+                    f"{_format_mtok_price(completion)}/MTok out"
+                )
     return label
+
+
+def _supports_strict_json_schema(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    supported_parameters = item.get("supported_parameters")
+    if not isinstance(supported_parameters, list):
+        return False
+    supported = {str(parameter) for parameter in supported_parameters}
+    return _STRICT_JSON_SCHEMA_PARAMETERS.issubset(supported)
+
+
+def _format_mtok_price(raw_price: str) -> str:
+    try:
+        value = Decimal(raw_price) * Decimal(1_000_000)
+    except (InvalidOperation, ValueError):
+        return f"${raw_price}"
+    return f"${value.normalize():f}"

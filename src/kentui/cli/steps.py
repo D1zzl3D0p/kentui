@@ -75,11 +75,6 @@ def _cmd_discover(book: Path, args) -> int:
                 discovery_method=kenkui_method,
                 nlp_provider=provider,
                 nlp_model=model,
-                progress_callback=lambda pct, msg: prog.update(
-                    task,
-                    completed=pct,
-                    description=(msg or "Extracting…")[:80],
-                ),
                 progress_event_callback=lambda event: update_task_from_event(
                     prog,
                     task,
@@ -121,11 +116,6 @@ def _cmd_parse(book: Path, config_path: str | None) -> int:
             result = kenkui.fast_scan(
                 str(book),
                 config_path=config_path,
-                progress_callback=lambda pct, msg: prog.update(
-                    task,
-                    completed=pct,
-                    description=(msg or "Extracting…")[:80],
-                ),
                 progress_event_callback=lambda event: update_task_from_event(
                     prog,
                     task,
@@ -165,16 +155,6 @@ def _cmd_attribute(book: Path, config_path: str | None) -> int:
             result = kenkui.full_analysis(
                 str(book),
                 config_path=config_path,
-                extraction_progress_callback=lambda pct, msg: prog.update(
-                    extract_task,
-                    completed=pct,
-                    description=(msg or "Extracting…")[:80],
-                ),
-                attribution_progress_callback=lambda pct, msg: prog.update(
-                    attrib_task,
-                    completed=pct,
-                    description=(msg or "Attributing…")[:80],
-                ),
                 extraction_progress_event_callback=lambda event: update_task_from_event(
                     prog,
                     extract_task,

@@ -117,9 +117,10 @@ class TestFindAllCaches:
 
         result = _find_all_caches(book_path)
         assert len(result) == 1
-        kind, path, provider, mtime_str = result[0]
+        kind, path, provider, model, mtime_str = result[0]
         assert kind == "attribution"
         assert provider == "ollama"
+        assert model == ""
         assert path.name == f"{h}.json"
 
     def test_mixed_both_groups(self, setup):
@@ -173,9 +174,10 @@ class TestFindAllCaches:
 
         result = _find_all_caches(book_path)
         assert len(result) == 1
-        kind, path, provider, mtime_str = result[0]
+        kind, path, provider, model, mtime_str = result[0]
         assert kind == "attribution"
         assert provider == "anthropic"
+        assert model == ""
 
     def test_attribution_sorted_newest_first(self, setup):
         import os
@@ -200,7 +202,9 @@ class TestFindAllCaches:
         attr_entries = [e for e in result if e[0] == "attribution"]
         assert len(attr_entries) == 2
         assert attr_entries[0][2] == "anthropic"  # newer file first
+        assert attr_entries[0][3] == ""
         assert attr_entries[1][2] == "ollama"     # older file second
+        assert attr_entries[1][3] == ""
 
     def test_missing_dir_returns_empty(self, tmp_path, monkeypatch):
         import kenkui.nlp
@@ -240,8 +244,13 @@ class TestPromptRestoreFromCache:
         mock_meta.created_at = "2026-05-12T14:23:00"
         return ("roster", mock_meta)
 
-    def _make_attribution_entry(self, path: Path = Path("/tmp/x.json"), provider: str = "ollama") -> tuple:
-        return ("attribution", path, provider, "2026-05-12 14:23")
+    def _make_attribution_entry(
+        self,
+        path: Path = Path("/tmp/x.json"),
+        provider: str = "ollama",
+        model: str = "",
+    ) -> tuple:
+        return ("attribution", path, provider, model, "2026-05-12 14:23")
 
     # ------------------------------------------------------------------
 
@@ -293,7 +302,10 @@ class TestPromptRestoreFromCache:
         monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
 
         mock_nlp_result = MagicMock()
-        monkeypatch.setattr("kentui.kenkui_api.get_cached_nlp_result", lambda book_path, provider=None: mock_nlp_result)
+        monkeypatch.setattr(
+            "kentui.kenkui_api.get_cached_nlp_result",
+            lambda book_path, provider=None, model=None: mock_nlp_result,
+        )
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -359,7 +371,10 @@ class TestPromptRestoreFromCache:
         monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [attr_entry])
         monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
 
-        monkeypatch.setattr("kentui.kenkui_api.get_cached_nlp_result", lambda book_path, provider=None: None)
+        monkeypatch.setattr(
+            "kentui.kenkui_api.get_cached_nlp_result",
+            lambda book_path, provider=None, model=None: None,
+        )
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -508,8 +523,13 @@ class TestPrepareMultiVoiceRestore:
         mock_scan = MagicMock()
         mock_scan.characters = []
         mock_scan.roster = object()
+        mock_attributed = MagicMock()
+        mock_attributed.characters = [
+            MagicMock(character_id="Alice", quote_count=12),
+        ]
         mock_cache = tmp_path / "attr_cache.json"
         mock_cache.write_text("{}")
+        assignment_sources = []
 
         monkeypatch.setattr(
             "kentui.cli.add._run_fast_scan",
@@ -517,11 +537,13 @@ class TestPrepareMultiVoiceRestore:
         )
         monkeypatch.setattr(
             "kentui.cli.add._prompt_multivoice_character_voices",
-            lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
+            lambda result, narrator_voice, excluded_voices=None, **kw: (
+                assignment_sources.append(result) or {"Alice": "cosette"}
+            ),
         )
         monkeypatch.setattr(
             "kentui.cli.add._run_attribution_only",
-            lambda *a, **kw: (MagicMock(), mock_cache),
+            lambda *a, **kw: (mock_attributed, mock_cache),
         )
         monkeypatch.setattr(
             "kentui.cli.add._run_full_analysis",
@@ -534,6 +556,7 @@ class TestPrepareMultiVoiceRestore:
 
         assert result["speaker_voices"] == {"Alice": "cosette"}
         assert result["annotated_chapters_path"] == str(mock_cache)
+        assert assignment_sources == [mock_attributed]
 
     def test_no_cache_passes_use_cache_false_to_fast_scan(
         self, job_kwargs, book_path, app_config, tmp_path, monkeypatch
@@ -578,6 +601,7 @@ class TestPrepareMultiVoiceRestore:
             "job_character_discovery_method": "booknlp",
             "job_nlp_provider": "litellm",
             "job_nlp_model": "gpt-4.1-mini",
+            "job_openrouter_discovery_concurrency": 13,
             "job_attribution_provider": "anthropic",
             "job_attribution_model": "claude-sonnet-4",
             "job_openrouter_attribution_concurrency": 11,
@@ -609,6 +633,7 @@ class TestPrepareMultiVoiceRestore:
 
         assert mock_run_fast.call_args.kwargs["nlp_provider"] == "litellm"
         assert mock_run_fast.call_args.kwargs["discovery_method"] == "booknlp"
+        assert mock_run_fast.call_args.kwargs["openrouter_discovery_concurrency"] == 13
         assert mock_run_attribution.call_args.args[3] == "gpt-4.1-mini"
         assert mock_run_attribution.call_args.kwargs["nlp_provider"] == "litellm"
         assert mock_run_attribution.call_args.kwargs["attribution_provider"] == "anthropic"

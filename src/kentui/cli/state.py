@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from .. import kenkui_api
+from .model_discovery import normalize_model_for_provider
 
 
 @dataclass(frozen=True)
@@ -59,9 +61,10 @@ def init_confirmation_state(
     cli_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cli_overrides = cli_overrides or {}
+    series_slug = profile.get("series_slug")
+    series_manifest = _profile_series_manifest(profile)
     output = resolve_layered_value(
         cli_override=cli_overrides.get("output_dir"),
-        last_run=profile.get("output_dir"),
         config_default=(
             str(Path(getattr(app_config, "default_output_dir")).expanduser())
             if getattr(app_config, "default_output_dir", None)
@@ -93,6 +96,10 @@ def init_confirmation_state(
         "job_nlp_provider": profile.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama"),
         "job_nlp_model": profile.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2"),
         "job_character_discovery_method": profile.get("job_character_discovery_method") or getattr(app_config, "nlp_discovery_method", "auto") or "auto",
+        "job_openrouter_discovery_concurrency": profile.get(
+            "job_openrouter_discovery_concurrency",
+            getattr(app_config, "nlp_openrouter_discovery_concurrency", 4),
+        ),
         "job_attribution_provider": profile.get("job_attribution_provider"),
         "job_attribution_model": profile.get("job_attribution_model"),
         "job_attribution_execution_mode": profile.get("job_attribution_execution_mode"),
@@ -100,18 +107,10 @@ def init_confirmation_state(
             "job_openrouter_attribution_concurrency",
             getattr(app_config, "nlp_openrouter_attribution_concurrency", 4),
         ),
-        "job_attribution_max_quotes_per_call": profile.get(
-            "job_attribution_max_quotes_per_call",
-            getattr(app_config, "nlp_attribution_max_quotes_per_call", 0),
-        ),
-        "job_attribution_review_confidence": profile.get(
-            "job_attribution_review_confidence",
-            getattr(app_config, "nlp_attribution_review_confidence", False),
-        ),
-        "job_attribution_review_model": profile.get(
-            "job_attribution_review_model",
-            getattr(app_config, "nlp_review_model", ""),
-        ),
+        "job_attribution_max_quotes_per_call": profile.get("job_attribution_max_quotes_per_call", 0),
+        "job_attribution_review_confidence": profile.get("job_attribution_review_confidence", False),
+        "job_attribution_review_model": profile.get("job_attribution_review_model", ""),
+        "_advanced_models": bool(cli_overrides.get("advanced_models", False)),
         "tts_execution_mode": profile.get("tts_execution_mode", "local"),
         "chapter_selection": {
             "preset": chapter_preset.value,
@@ -125,10 +124,23 @@ def init_confirmation_state(
         "speaker_voices": {},
         "chapter_voices": {},
         "roster_cache_path": None,
-        "series_slug": None,
-        "_series_manifest": None,
+        "series_slug": series_slug,
+        "_series_manifest": series_manifest,
     }
     return state
+
+
+def _profile_series_manifest(profile: dict[str, Any]) -> Any:
+    slug = profile.get("series_slug")
+    if not slug:
+        return None
+    try:
+        return kenkui_api.load_local_series(slug)
+    except Exception:
+        name = str(profile.get("series_name") or "").strip()
+        if name:
+            return SimpleNamespace(name=name, slug=slug)
+    return None
 
 
 def state_source(state: dict[str, Any], key: str, default: str = "") -> str:
@@ -147,7 +159,6 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
         "voice": state.get("voice", ""),
         "narration_mode": state.get("narration_mode", "single"),
         "chapter_preset": chapter_selection.get("preset", "content-only"),
-        "output_dir": state.get("output_dir", ""),
         "quality_overrides": state.get("quality_overrides") or {},
         "pp_overrides": state.get("pp_overrides") or {},
     }
@@ -156,6 +167,7 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
         "job_nlp_provider",
         "job_nlp_model",
         "job_character_discovery_method",
+        "job_openrouter_discovery_concurrency",
         "job_attribution_provider",
         "job_attribution_model",
         "job_attribution_execution_mode",
@@ -164,9 +176,13 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
         "job_attribution_review_confidence",
         "job_attribution_review_model",
         "tts_execution_mode",
+        "series_slug",
     ):
         if state.get(key) is not None:
             profile[key] = state[key]
+    series_name = getattr(state.get("_series_manifest"), "name", None)
+    if series_name:
+        profile["series_name"] = series_name
     return profile
 
 
@@ -234,6 +250,7 @@ def set_characters_config(
     provider: str | None,
     model: str | None,
     execution_mode: str | None,
+    openrouter_concurrency: int | None = None,
 ) -> dict[str, Any]:
     update = dict(state)
     if method is not None:
@@ -244,6 +261,8 @@ def set_characters_config(
         update["job_nlp_model"] = model
     if execution_mode is not None:
         update["job_nlp_execution_mode"] = execution_mode
+    if openrouter_concurrency is not None:
+        update["job_openrouter_discovery_concurrency"] = openrouter_concurrency
     return update
 
 
@@ -298,6 +317,7 @@ def build_job_kwargs_from_state(state: dict[str, Any]) -> dict[str, Any]:
         ("job_nlp_provider", "job_nlp_provider"),
         ("job_nlp_model", "job_nlp_model"),
         ("job_character_discovery_method", "job_character_discovery_method"),
+        ("job_openrouter_discovery_concurrency", "job_openrouter_discovery_concurrency"),
         ("job_attribution_provider", "job_attribution_provider"),
         ("job_attribution_model", "job_attribution_model"),
         ("job_openrouter_attribution_concurrency", "job_openrouter_attribution_concurrency"),
@@ -314,10 +334,13 @@ def build_job_kwargs_from_state(state: dict[str, Any]) -> dict[str, Any]:
         kwargs["job_post_processing_enabled"] = state["pp_enabled_override"]
     if state.get("job_nlp_execution_mode") is not None:
         kwargs["job_nlp_execution_mode"] = state["job_nlp_execution_mode"]
+    if state.get("job_openrouter_discovery_concurrency") is not None:
+        kwargs["job_openrouter_discovery_concurrency"] = state["job_openrouter_discovery_concurrency"]
     if state.get("job_attribution_execution_mode") is not None:
         kwargs["job_attribution_execution_mode"] = state["job_attribution_execution_mode"]
     if state.get("tts_execution_mode") is not None:
         kwargs["tts_execution_mode"] = state["tts_execution_mode"]
+    _normalize_job_model_kwargs(kwargs)
     return kwargs
 
 
@@ -342,3 +365,25 @@ def build_headless_job_kwargs(args, app_config) -> dict[str, Any]:
     if apostrophe_mode is not None:
         kwargs["job_apostrophe_mode"] = kenkui_api.ApostropheMode(apostrophe_mode)
     return kwargs
+
+
+def _normalize_job_model_kwargs(kwargs: dict[str, Any]) -> None:
+    nlp_provider = kwargs.get("job_nlp_provider")
+    nlp_model = kwargs.get("job_nlp_model")
+    if nlp_provider and nlp_model:
+        kwargs["job_nlp_model"] = normalize_model_for_provider(str(nlp_provider), str(nlp_model))
+
+    attribution_provider = kwargs.get("job_attribution_provider") or nlp_provider
+    attribution_model = kwargs.get("job_attribution_model")
+    if attribution_provider and attribution_model:
+        kwargs["job_attribution_model"] = normalize_model_for_provider(
+            str(attribution_provider),
+            str(attribution_model),
+        )
+
+    review_model = kwargs.get("job_attribution_review_model")
+    if attribution_provider and review_model:
+        kwargs["job_attribution_review_model"] = normalize_model_for_provider(
+            str(attribution_provider),
+            str(review_model),
+        )

@@ -220,6 +220,40 @@ def test_main_captures_warnings_into_logging():
     assert "startup warning" in combined
 
 
+def test_main_suppresses_pydub_syntaxwarning():
+    import subprocess
+    import textwrap
+
+    script = textwrap.dedent(
+        f"""
+        import sys
+        import warnings
+
+        sys.path.insert(0, {str(_SRC_DIR)!r})
+
+        import kentui.__main__  # noqa: F401
+
+        warnings.warn_explicit(
+            "invalid escape sequence '\\\\('",
+            SyntaxWarning,
+            "/fake/site-packages/pydub/utils.py",
+            300,
+            module="pydub.utils",
+        )
+        """
+    )
+
+    r = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=str(_PROJECT_ROOT),
+    )
+
+    assert r.returncode == 0
+    assert "invalid escape sequence" not in (r.stderr + r.stdout)
+
+
 class TestSharedConsole:
     def test_shared_console_is_singleton(self):
         """All imports of kentui.console.console return the same object."""

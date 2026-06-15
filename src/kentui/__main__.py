@@ -19,7 +19,18 @@ import sys
 from pathlib import Path
 
 import warnings
-warnings.filterwarnings("ignore", category=SyntaxWarning, module="pydub.*")
+
+warnings.filterwarnings(
+    "ignore",
+    category=SyntaxWarning,
+    message=r".*invalid escape sequence.*",
+    module=r"pydub(\..*)?$",
+)
+warnings.filterwarnings(
+    "ignore",
+    category=SyntaxWarning,
+    module=r"pydub(\..*)?$",
+)
 
 # MUST set multiprocessing start method BEFORE any multiprocessing usage.
 if __name__ == "__main__":
@@ -39,6 +50,14 @@ DEFAULT_PORT = 45365
 
 def _add_common_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--verbose", action="store_true", help="Enable DEBUG logging.")
+    parser.add_argument(
+        "--advanced-models",
+        action="store_true",
+        help=(
+            "Show non-JSON OpenRouter models and advanced attribution tuning "
+            "options in the interactive wizard."
+        ),
+    )
     parser.add_argument(
         "-c",
         "--config",
@@ -82,6 +101,15 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="KEY=VALUE",
         help="Set a config value non-interactively. May be repeated.",
+    )
+    cfg_p.add_argument(
+        "--advanced-models",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "Show non-JSON OpenRouter models and advanced attribution tuning "
+            "options in the config wizard."
+        ),
     )
 
     # ---- kentui system -------------------------------------------------------
@@ -231,7 +259,7 @@ def main() -> None:
     # Step 3: Add RichHandler on top of kenkui's file handler.
     # Root is already at DEBUG (set by kenkui). RichHandler filters to WARNING
     # (or DEBUG in --verbose mode) so only important messages reach the terminal.
-    level = logging.DEBUG if getattr(args, "verbose", False) else logging.WARNING
+    level = logging.DEBUG if getattr(args, "verbose", False) else logging.ERROR
     rich_handler = RichHandler(
         console=console,
         show_path=False,
