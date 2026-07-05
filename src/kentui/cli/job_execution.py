@@ -667,7 +667,7 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
             restored, params, voice_assignment_mode, simple_male_voice, simple_female_voice
         )
         job_kwargs = with_speaker_voices(job_kwargs, speaker_voices)
-        return with_annotated_path(job_kwargs, cache_decision.cache_path)
+        return with_annotated_path(job_kwargs, cache_decision.cache_path) if cache_decision.cache_path else job_kwargs
 
     scan_result = restored
     if scan_result is None:
@@ -689,12 +689,12 @@ def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
         job_kwargs = with_speaker_voices(job_kwargs, speaker_voices)
         return with_annotated_path(job_kwargs, cache_path)
 
-    # Attribution produced no cache — assign by character and confirm.
+    # Attribution produced no cache — warn first, then prompt for voices.
+    _confirm_attribution_failure()
     speaker_voices = _assign_speaker_voices(
         scan_result, params, voice_assignment_mode, simple_male_voice, simple_female_voice
     )
     job_kwargs = with_speaker_voices(job_kwargs, speaker_voices)
-    _confirm_attribution_failure()
     return job_kwargs
 
 
