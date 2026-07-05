@@ -255,9 +255,9 @@ class TestPromptRestoreFromCache:
     # ------------------------------------------------------------------
 
     def test_no_caches_returns_none(self, book_path, monkeypatch):
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [])
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [])
         wizard_called = []
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda p: wizard_called.append(p) or None)
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda p: wizard_called.append(p) or None)
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -267,8 +267,8 @@ class TestPromptRestoreFromCache:
 
     def test_run_fresh_returns_none(self, book_path, monkeypatch):
         roster_entry = self._make_roster_entry()
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [roster_entry])
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: None)
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [roster_entry])
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: None)
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -285,8 +285,8 @@ class TestPromptRestoreFromCache:
         mock_meta.load.return_value = fast_scan
 
         roster_entry = ("roster", mock_meta)
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [roster_entry])
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: roster_entry)
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [roster_entry])
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: roster_entry)
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -298,8 +298,8 @@ class TestPromptRestoreFromCache:
     def test_attribution_selection_returns_attribution_tuple(self, book_path, monkeypatch, tmp_path):
         attr_path = tmp_path / "x.json"
         attr_entry = self._make_attribution_entry(path=attr_path, provider="ollama")
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [attr_entry])
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [attr_entry])
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: attr_entry)
 
         mock_nlp_result = MagicMock()
         monkeypatch.setattr(
@@ -322,7 +322,7 @@ class TestPromptRestoreFromCache:
         roster_entry[1].load.return_value = MagicMock(characters=[])
 
         monkeypatch.setattr(
-            "kentui.cli.add._find_all_caches",
+            "kentui.cli.job_execution._find_all_caches",
             lambda _: [roster_entry, attr_entry],
         )
 
@@ -333,7 +333,7 @@ class TestPromptRestoreFromCache:
             return object()
 
         monkeypatch.setattr("InquirerPy.inquirer.select", fake_select)
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: roster_entry)
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: roster_entry)
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -357,8 +357,8 @@ class TestPromptRestoreFromCache:
         mock_meta.load.side_effect = ValueError("corrupt")
 
         roster_entry = ("roster", mock_meta)
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [roster_entry])
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: roster_entry)
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [roster_entry])
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: roster_entry)
 
         from kentui.cli.add import _prompt_restore_from_cache
 
@@ -368,8 +368,8 @@ class TestPromptRestoreFromCache:
     def test_attribution_not_found_returns_none(self, book_path, monkeypatch, tmp_path):
         attr_path = tmp_path / "x.json"
         attr_entry = self._make_attribution_entry(path=attr_path)
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [attr_entry])
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [attr_entry])
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: attr_entry)
 
         monkeypatch.setattr(
             "kentui.kenkui_api.get_cached_nlp_result",
@@ -386,8 +386,8 @@ class TestPromptRestoreFromCache:
 
         attr_path = tmp_path / "x.json"
         attr_entry = self._make_attribution_entry(path=attr_path)
-        monkeypatch.setattr("kentui.cli.add._find_all_caches", lambda _: [attr_entry])
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda _: attr_entry)
+        monkeypatch.setattr("kentui.cli.job_execution._find_all_caches", lambda _: [attr_entry])
+        monkeypatch.setattr("kentui.cli.job_execution._wizard_execute", lambda _: attr_entry)
 
         mock_get = MagicMock(side_effect=RuntimeError("disk error"))
         monkeypatch.setattr("kentui.kenkui_api.get_cached_nlp_result", mock_get)
@@ -440,23 +440,23 @@ class TestPrepareMultiVoiceRestore:
         from kentui.cli.add import CacheRestoreDecision
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_restore_from_cache",
+            "kentui.cli.job_execution._prompt_restore_from_cache",
             lambda *a, **kw: CacheRestoreDecision("attribution", mock_nlp_result, cache_path),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_fast_scan",
+            "kentui.cli.job_execution._run_fast_scan",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_full_analysis",
+            "kentui.cli.job_execution._run_full_analysis",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_attribution_only",
+            "kentui.cli.job_execution._run_attribution_only",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
         )
 
@@ -477,15 +477,15 @@ class TestPrepareMultiVoiceRestore:
         from kentui.cli.add import CacheRestoreDecision
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_restore_from_cache",
+            "kentui.cli.job_execution._prompt_restore_from_cache",
             lambda *a, **kw: CacheRestoreDecision("roster", mock_roster_result),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Bob": "jean"},
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_fast_scan",
+            "kentui.cli.job_execution._run_fast_scan",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
         )
 
@@ -493,11 +493,11 @@ class TestPrepareMultiVoiceRestore:
         mock_cache.write_text("{}")
         mock_run_attribution = MagicMock(return_value=(MagicMock(), mock_cache))
         monkeypatch.setattr(
-            "kentui.cli.add._run_attribution_only",
+            "kentui.cli.job_execution._run_attribution_only",
             mock_run_attribution,
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_full_analysis",
+            "kentui.cli.job_execution._run_full_analysis",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
         )
 
@@ -516,7 +516,7 @@ class TestPrepareMultiVoiceRestore:
         from kentui.cli.add import CacheRestoreDecision
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_restore_from_cache",
+            "kentui.cli.job_execution._prompt_restore_from_cache",
             lambda *a, **kw: CacheRestoreDecision("none"),
         )
 
@@ -532,21 +532,21 @@ class TestPrepareMultiVoiceRestore:
         assignment_sources = []
 
         monkeypatch.setattr(
-            "kentui.cli.add._run_fast_scan",
+            "kentui.cli.job_execution._run_fast_scan",
             lambda *a, **kw: mock_scan,
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: (
                 assignment_sources.append(result) or {"Alice": "cosette"}
             ),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_attribution_only",
+            "kentui.cli.job_execution._run_attribution_only",
             lambda *a, **kw: (mock_attributed, mock_cache),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_full_analysis",
+            "kentui.cli.job_execution._run_full_analysis",
             lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not be called")),
         )
 
@@ -564,23 +564,23 @@ class TestPrepareMultiVoiceRestore:
         from kentui.cli.add import CacheRestoreDecision
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_restore_from_cache",
+            "kentui.cli.job_execution._prompt_restore_from_cache",
             lambda *a, **kw: CacheRestoreDecision("none"),
         )
 
         mock_run_fast = MagicMock(return_value=MagicMock(characters=[], roster=object()))
         monkeypatch.setattr(
-            "kentui.cli.add._run_fast_scan",
+            "kentui.cli.job_execution._run_fast_scan",
             mock_run_fast,
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
         )
         mock_cache = tmp_path / "attr_cache.json"
         mock_cache.write_text("{}")
         monkeypatch.setattr(
-            "kentui.cli.add._run_attribution_only",
+            "kentui.cli.job_execution._run_attribution_only",
             lambda *a, **kw: (MagicMock(), mock_cache),
         )
 
@@ -610,7 +610,7 @@ class TestPrepareMultiVoiceRestore:
             "job_attribution_review_model": "reviewer",
         }
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_restore_from_cache",
+            "kentui.cli.job_execution._prompt_restore_from_cache",
             lambda *a, **kw: CacheRestoreDecision("none"),
         )
 
@@ -620,12 +620,12 @@ class TestPrepareMultiVoiceRestore:
         mock_cache.write_text("{}")
         mock_run_attribution = MagicMock(return_value=(MagicMock(), mock_cache))
 
-        monkeypatch.setattr("kentui.cli.add._run_fast_scan", mock_run_fast)
+        monkeypatch.setattr("kentui.cli.job_execution._run_fast_scan", mock_run_fast)
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
         )
-        monkeypatch.setattr("kentui.cli.add._run_attribution_only", mock_run_attribution)
+        monkeypatch.setattr("kentui.cli.job_execution._run_attribution_only", mock_run_attribution)
 
         from kentui.cli.add import _prepare_multi_voice
 
@@ -658,15 +658,15 @@ class TestPrepareMultiVoiceRestore:
             restore_calls.append(kwargs)
             return CacheRestoreDecision("roster", MagicMock(characters=[], roster=object()))
 
-        monkeypatch.setattr("kentui.cli.add._prompt_restore_from_cache", fake_restore)
+        monkeypatch.setattr("kentui.cli.job_execution._prompt_restore_from_cache", fake_restore)
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
         )
         mock_cache = tmp_path / "attr_cache.json"
         mock_cache.write_text("{}")
         monkeypatch.setattr(
-            "kentui.cli.add._run_attribution_only",
+            "kentui.cli.job_execution._run_attribution_only",
             MagicMock(return_value=(MagicMock(), mock_cache)),
         )
 
@@ -683,21 +683,21 @@ class TestPrepareMultiVoiceRestore:
         from kentui.cli.add import CacheRestoreDecision
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_restore_from_cache",
+            "kentui.cli.job_execution._prompt_restore_from_cache",
             lambda *a, **kw: CacheRestoreDecision("fresh"),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._run_fast_scan",
+            "kentui.cli.job_execution._run_fast_scan",
             MagicMock(return_value=MagicMock(characters=[], roster=None)),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
         )
         mock_cache = tmp_path / "attr_cache.json"
         mock_cache.write_text("{}")
         mock_run_full = MagicMock(return_value=(MagicMock(), mock_cache))
-        monkeypatch.setattr("kentui.cli.add._run_full_analysis", mock_run_full)
+        monkeypatch.setattr("kentui.cli.job_execution._run_full_analysis", mock_run_full)
 
         from kentui.cli.add import _prepare_multi_voice
 
@@ -722,21 +722,21 @@ class TestPrepareMultiVoiceRestore:
         monkeypatch.setattr(InquirerPy.inquirer, "select", lambda **kw: _Prompt())
         from kentui.cli.add import CacheRestoreDecision
 
-        monkeypatch.setattr("kentui.cli.add._prompt_restore_from_cache", lambda *a, **kw: CacheRestoreDecision("none"))
+        monkeypatch.setattr("kentui.cli.job_execution._prompt_restore_from_cache", lambda *a, **kw: CacheRestoreDecision("none"))
 
         def fake_scan(*args, **kwargs):
             events.append("scan")
             return MagicMock(characters=[], roster=object())
 
-        monkeypatch.setattr("kentui.cli.add._run_fast_scan", fake_scan)
+        monkeypatch.setattr("kentui.cli.job_execution._run_fast_scan", fake_scan)
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_multivoice_character_voices",
+            "kentui.cli.job_execution._prompt_multivoice_character_voices",
             lambda result, narrator_voice, excluded_voices=None, **kw: {"Alice": "cosette"},
         )
         mock_cache = tmp_path / "attr_cache.json"
         mock_cache.write_text("{}")
         monkeypatch.setattr(
-            "kentui.cli.add._run_attribution_only",
+            "kentui.cli.job_execution._run_attribution_only",
             lambda *a, **kw: (MagicMock(), mock_cache),
         )
 
@@ -754,9 +754,9 @@ def test_advanced_voice_assignment_returns_without_confirmation(monkeypatch):
     character = SimpleNamespace(character_id="alice", display_name="Alice")
     scan_result = SimpleNamespace(characters=[character])
 
-    monkeypatch.setattr("kentui.cli.add._check_hf_auth", lambda voice: None)
+    monkeypatch.setattr("kentui.cli.voice_selection._check_hf_auth", lambda voice: None)
     monkeypatch.setattr(
-        "kentui.cli.add._auto_assign_voices",
+        "kentui.cli.voice_selection._auto_assign_voices",
         lambda characters, narrator_voice, excluded_voices=None: ({"alice": "cosette"}, []),
     )
     monkeypatch.setattr(
@@ -765,7 +765,7 @@ def test_advanced_voice_assignment_returns_without_confirmation(monkeypatch):
         lambda speaker_voices, inherited_voices: speaker_voices,
     )
     monkeypatch.setattr(
-        "kentui.cli.add._wizard_execute",
+        "kentui.cli.voice_selection._wizard_execute",
         lambda prompt: (_ for _ in ()).throw(AssertionError("confirmation prompt should not run")),
     )
 
