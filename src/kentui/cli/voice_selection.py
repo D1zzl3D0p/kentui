@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import random
+from typing import TYPE_CHECKING
 
 from rich.table import Table
 
 from ..console import console
 from .nlp_configuration import _prompt_nlp_provider
 from .wizard_flow import _wizard_execute
+
+if TYPE_CHECKING:
+    from .state import WizardState
 
 
 def _build_voice_choices() -> list[dict]:
@@ -682,7 +686,7 @@ def _prompt_simple_voice_pair(narrator_voice: str, defaults: dict | None = None)
     return male_voice, female_voice
 
 
-def _setup_multi_voice(state: dict, app_config) -> dict:
+def _setup_multi_voice(state: WizardState, app_config) -> WizardState:
     """Configure multi-voice mode with deferred NLP scan. Returns updated state.
 
     The character scan and voice assignment happen at job submission time (after
@@ -750,7 +754,7 @@ def _prompt_series_slug() -> "tuple[object | None, str | None]":
     return None, chosen_slug
 
 
-def _edit_series(state: dict) -> dict:
+def _edit_series(state: WizardState) -> WizardState:
     """Top-level series editor for the confirmation screen."""
     from InquirerPy import inquirer
 
@@ -785,7 +789,7 @@ def _edit_series(state: dict) -> dict:
     return state
 
 
-def _edit_narrator_voice(state: dict, app_config) -> dict:
+def _edit_narrator_voice(state: WizardState, app_config) -> WizardState:
     """Prompt for the job's narrator/fallback voice and update state."""
     from .state import set_job_value
 
@@ -801,7 +805,7 @@ def _edit_narrator_voice(state: dict, app_config) -> dict:
     return new_state
 
 
-def _edit_voice_assignment_mode(state: dict, app_config) -> dict:
+def _edit_voice_assignment_mode(state: WizardState, app_config) -> WizardState:
     """Prompt for voice assignment mode (simple/advanced) and, if simple, pick male/female voices."""
     from InquirerPy import inquirer
 

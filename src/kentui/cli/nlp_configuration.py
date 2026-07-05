@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .wizard_flow import _RangeValidator, _wizard_execute
+
+if TYPE_CHECKING:
+    from .state import WizardState
 
 
 def _backend_default(provider: str, execution_mode: str) -> str:
@@ -321,7 +326,7 @@ def _prompt_attribution_review_model(
     return normalize_model_for_provider(provider, model)
 
 
-def _step_characters(state: dict, app_config) -> dict:
+def _step_characters(state: WizardState, app_config) -> WizardState:
     """Characters step: discovery method, provider, model, execution mode."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice
@@ -378,7 +383,7 @@ def _step_characters(state: dict, app_config) -> dict:
     )
 
 
-def _step_attribution(state: dict, app_config) -> dict:
+def _step_attribution(state: WizardState, app_config) -> WizardState:
     """Attribution step: provider, model, execution mode (independent of discovery)."""
     from .state import set_attribution_config
 
@@ -444,7 +449,7 @@ def _step_attribution(state: dict, app_config) -> dict:
     )
 
 
-def _step_summary_characters(state: dict, app_config) -> str:
+def _step_summary_characters(state: WizardState, app_config) -> str:
     method = state.get("job_character_discovery_method") or "auto"
     provider = state.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
     model = (state.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")).split("/")[-1]
@@ -463,7 +468,7 @@ def _step_summary_characters(state: dict, app_config) -> str:
     return " · ".join(parts)
 
 
-def _step_summary_attribution(state: dict, app_config) -> str:
+def _step_summary_attribution(state: WizardState, app_config) -> str:
     provider = (
         state.get("job_attribution_provider")
         or state.get("job_nlp_provider")

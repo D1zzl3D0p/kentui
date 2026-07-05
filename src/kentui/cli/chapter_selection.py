@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 from ..console import console
 from .voice_selection import _prompt_voice
 from .wizard_flow import _wizard_execute
 
+if TYPE_CHECKING:
+    from .state import WizardState
 
-def _prompt_chapter_preset_and_selection(book_path: Path) -> dict:
+
+def _prompt_chapter_preset_and_selection(book_path: Path) -> dict[str, Any]:
     """Return a ChapterSelection.to_dict() based on user input (local ebook reader)."""
     from InquirerPy import inquirer
     from .. import kenkui_api as kenkui
@@ -98,7 +102,7 @@ def _prompt_chapter_voices(chapters, default_voice: str) -> dict[str, str]:
     return chapter_voices
 
 
-def _setup_chapter_voice(state: dict) -> dict:
+def _setup_chapter_voice(state: WizardState) -> WizardState:
     """Run chapter-voice assignment flow. Returns updated state."""
     from types import SimpleNamespace
     from .. import kenkui_api as kenkui
@@ -123,7 +127,7 @@ def _setup_chapter_voice(state: dict) -> dict:
     return apply_chapter_voice_setup(state, chapter_voices)
 
 
-def _submenu_chapters(state: dict, app_config) -> dict:
+def _submenu_chapters(state: WizardState, app_config) -> WizardState:
     """Chapter selection submenu. Returns updated state."""
     from InquirerPy import inquirer
     from .state import reset_chapter_selection

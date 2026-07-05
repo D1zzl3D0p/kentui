@@ -5,10 +5,56 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypedDict
 
 from .. import kenkui_api
 from .model_discovery import normalize_model_for_provider
+
+
+class _WizardStateRequired(TypedDict):
+    """Required keys always present after init_confirmation_state."""
+
+    _book_path: Path
+    _app_config: Any
+    _sources: dict[str, str]
+    _advanced_models: bool
+    _series_manifest: Any
+    voice: str
+    narration_mode: str
+    job_nlp_provider: str
+    job_nlp_model: str
+    job_character_discovery_method: str
+    job_openrouter_discovery_concurrency: int
+    job_attribution_provider: str | None
+    job_attribution_model: str | None
+    job_attribution_execution_mode: str | None
+    job_openrouter_attribution_concurrency: int
+    job_attribution_max_quotes_per_call: int
+    job_attribution_review_confidence: bool
+    job_attribution_review_model: str
+    tts_execution_mode: str
+    chapter_selection: dict[str, Any]
+    output_dir: str
+    quality_overrides: dict[str, Any]
+    pp_overrides: dict[str, Any]
+    pp_enabled_override: bool | None
+    speaker_voices: dict[str, str]
+    chapter_voices: dict[str, str]
+    roster_cache_path: str | None
+    series_slug: str | None
+
+
+class WizardState(_WizardStateRequired, total=False):
+    """Typed wizard state dict.  Optional keys are set by later wizard steps."""
+
+    # Set by set_characters_config when execution mode is chosen
+    job_nlp_execution_mode: str
+    # Set by _edit_voice_assignment_mode / voice_selection step
+    voice_assignment_mode: str
+    simple_male_voice: str
+    simple_female_voice: str
+    # Set by set_attribution_config when attribution execution mode is chosen
+    job_attribution_execution_mode_override: str
 
 
 @dataclass(frozen=True)
@@ -59,7 +105,7 @@ def init_confirmation_state(
     app_config,
     profile: dict[str, Any],
     cli_overrides: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+) -> WizardState:
     cli_overrides = cli_overrides or {}
     series_slug = profile.get("series_slug")
     series_manifest = _profile_series_manifest(profile)
@@ -143,17 +189,17 @@ def _profile_series_manifest(profile: dict[str, Any]) -> Any:
     return None
 
 
-def state_source(state: dict[str, Any], key: str, default: str = "") -> str:
+def state_source(state: WizardState, key: str, default: str = "") -> str:
     return (state.get("_sources") or {}).get(key, default)
 
 
-def set_job_value(state: dict[str, Any], key: str, value: Any, source: str = "this job") -> dict[str, Any]:
+def set_job_value(state: WizardState, key: str, value: Any, source: str = "this job") -> WizardState:
     sources = dict(state.get("_sources") or {})
     sources[key] = source
-    return {**state, key: value, "_sources": sources}
+    return {**state, key: value, "_sources": sources}  # type: ignore[return-value]
 
 
-def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
+def confirmation_state_to_profile(state: WizardState) -> dict[str, Any]:
     chapter_selection = state.get("chapter_selection", {})
     profile: dict[str, Any] = {
         "voice": state.get("voice", ""),
@@ -186,7 +232,7 @@ def confirmation_state_to_profile(state: dict[str, Any]) -> dict[str, Any]:
     return profile
 
 
-def reset_chapter_selection(state: dict[str, Any], app_config) -> dict[str, Any]:
+def reset_chapter_selection(state: WizardState, app_config) -> WizardState:
     preset = resolve_layered_value(
         config_default=getattr(app_config, "default_chapter_preset", None),
         fallback="content-only",
@@ -194,7 +240,7 @@ def reset_chapter_selection(state: dict[str, Any], app_config) -> dict[str, Any]
     sources = dict(state.get("_sources") or {})
     sources["chapter_preset"] = preset.source
     return {
-        **state,
+        **state,  # type: ignore[misc]
         "_sources": sources,
         "chapter_selection": {
             "preset": preset.value,
@@ -205,16 +251,16 @@ def reset_chapter_selection(state: dict[str, Any], app_config) -> dict[str, Any]
 
 
 def apply_multi_voice_setup(
-    state: dict[str, Any],
+    state: WizardState,
     *,
     speaker_voices: dict[str, str],
     roster_cache_path: str | None,
     manifest=None,
     nlp_provider: str | None = None,
     nlp_model: str | None = None,
-) -> dict[str, Any]:
-    update: dict[str, Any] = {
-        **state,
+) -> WizardState:
+    update: WizardState = {
+        **state,  # type: ignore[misc]
         "narration_mode": "multi",
         "speaker_voices": speaker_voices,
         "chapter_voices": {},
@@ -229,30 +275,30 @@ def apply_multi_voice_setup(
     return update
 
 
-def apply_chapter_voice_setup(state: dict[str, Any], chapter_voices: dict[str, str]) -> dict[str, Any]:
-    return {**state, "narration_mode": "single", "chapter_voices": chapter_voices, "speaker_voices": {}}
+def apply_chapter_voice_setup(state: WizardState, chapter_voices: dict[str, str]) -> WizardState:
+    return {**state, "narration_mode": "single", "chapter_voices": chapter_voices, "speaker_voices": {}}  # type: ignore[return-value]
 
 
-def reset_quality_overrides(state: dict[str, Any]) -> dict[str, Any]:
-    return {**state, "quality_overrides": {}}
+def reset_quality_overrides(state: WizardState) -> WizardState:
+    return {**state, "quality_overrides": {}}  # type: ignore[return-value]
 
 
-def reset_output_location(state: dict[str, Any], app_config) -> dict[str, Any]:
+def reset_output_location(state: WizardState, app_config) -> WizardState:
     resolved = default_output_dir_for_book(Path(state["_book_path"]), app_config)
     sources = dict(state.get("_sources") or {})
     sources["output_dir"] = resolved.source
-    return {**state, "output_dir": resolved.value, "_sources": sources}
+    return {**state, "output_dir": resolved.value, "_sources": sources}  # type: ignore[return-value]
 
 
 def set_characters_config(
-    state: dict[str, Any],
+    state: WizardState,
     method: str | None,
     provider: str | None,
     model: str | None,
     execution_mode: str | None,
     openrouter_concurrency: int | None = None,
-) -> dict[str, Any]:
-    update = dict(state)
+) -> WizardState:
+    update: WizardState = dict(state)  # type: ignore[assignment]
     if method is not None:
         update["job_character_discovery_method"] = method
     if provider is not None:
@@ -267,7 +313,7 @@ def set_characters_config(
 
 
 def set_attribution_config(
-    state: dict[str, Any],
+    state: WizardState,
     provider: str | None,
     model: str | None,
     execution_mode: str | None,
@@ -275,8 +321,8 @@ def set_attribution_config(
     max_quotes_per_call: int | None = None,
     review_confidence: bool | None = None,
     review_model: str | None = None,
-) -> dict[str, Any]:
-    update = dict(state)
+) -> WizardState:
+    update: WizardState = dict(state)  # type: ignore[assignment]
     if provider is not None:
         update["job_attribution_provider"] = provider
     if model is not None:
@@ -294,11 +340,11 @@ def set_attribution_config(
     return update
 
 
-def set_tts_execution_mode(state: dict[str, Any], mode: str) -> dict[str, Any]:
-    return {**state, "tts_execution_mode": mode}
+def set_tts_execution_mode(state: WizardState, mode: str) -> WizardState:
+    return {**state, "tts_execution_mode": mode}  # type: ignore[return-value]
 
 
-def build_job_kwargs_from_state(state: dict[str, Any]) -> dict[str, Any]:
+def build_job_kwargs_from_state(state: WizardState) -> dict[str, Any]:
     book_path = Path(state["_book_path"])
     kwargs: dict[str, Any] = {
         "ebook_path": str(book_path),

@@ -8,8 +8,12 @@ the concern modules are imported lazily to keep imports one-directional.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from ..console import console
+
+if TYPE_CHECKING:
+    from .state import WizardState
 
 
 def _wizard_execute(prompt):
@@ -74,7 +78,7 @@ def _load_config(args):
     return cfg
 
 
-def _prompt_quality_overrides(app_config) -> dict:
+def _prompt_quality_overrides(app_config) -> dict[str, Any]:
     """Optionally override TTS quality settings for this specific job.
 
     Returns a dict of job_* override fields (only keys where user changed the value).
@@ -187,7 +191,7 @@ def _init_state_from_profile(
     app_config,
     profile: dict,
     cli_overrides: dict[str, str] | None = None,
-) -> dict:
+) -> WizardState:
     """Build initial wizard state from last profile, falling back to app_config defaults."""
     from .state import init_confirmation_state
     _VALID_EXEC = {"local", "modal"}
@@ -199,13 +203,13 @@ def _init_state_from_profile(
     return init_confirmation_state(book_path, app_config, profile, cli_overrides=cli_overrides)
 
 
-def _state_to_profile(state: dict) -> dict:
+def _state_to_profile(state: WizardState) -> dict[str, Any]:
     """Extract saveable profile keys from wizard state."""
     from .state import confirmation_state_to_profile
     return confirmation_state_to_profile(state)
 
 
-def _submenu_tts_quality(state: dict, app_config) -> dict:
+def _submenu_tts_quality(state: WizardState, app_config) -> WizardState:
     """pocket-tts quality overrides: temp, LSD steps, EOS threshold, noise clamp, frames after EOS."""
     from InquirerPy import inquirer
     from .state import reset_quality_overrides
@@ -291,7 +295,7 @@ def _submenu_tts_quality(state: dict, app_config) -> dict:
     return state
 
 
-def _submenu_audio_encoding(state: dict, app_config) -> dict:
+def _submenu_audio_encoding(state: WizardState, app_config) -> WizardState:
     """Audio encoding overrides: bitrate, pauses, chapter title speech."""
     from InquirerPy import inquirer
 
@@ -353,7 +357,7 @@ def _submenu_audio_encoding(state: dict, app_config) -> dict:
     return state
 
 
-def _submenu_post_processing(state: dict, app_config) -> dict:
+def _submenu_post_processing(state: WizardState, app_config) -> WizardState:
     """Per-job post-processing: enable or disable the effects chain for this job."""
     from InquirerPy import inquirer
 
@@ -387,7 +391,7 @@ def _submenu_post_processing(state: dict, app_config) -> dict:
     return state
 
 
-def _submenu_text_preprocessing(state: dict, app_config) -> dict:
+def _submenu_text_preprocessing(state: WizardState, app_config) -> WizardState:
     """Text preprocessing overrides: apostrophe/contraction handling."""
     from InquirerPy import inquirer
 
@@ -416,7 +420,7 @@ def _submenu_text_preprocessing(state: dict, app_config) -> dict:
     return {**state, "quality_overrides": overrides}
 
 
-def _submenu_output_location(state: dict, app_config) -> dict:
+def _submenu_output_location(state: WizardState, app_config) -> WizardState:
     """Set per-job output directory."""
     from InquirerPy import inquirer
     from .state import reset_output_location, set_job_value, state_source
@@ -447,7 +451,7 @@ def _submenu_output_location(state: dict, app_config) -> dict:
     return state
 
 
-def _submenu_manage_voices(state: dict, app_config) -> None:
+def _submenu_manage_voices(state: WizardState, app_config) -> None:
     """Voice management submenu (list/filter voices). Does not modify job state."""
     from InquirerPy import inquirer
     from .voices import _voices_interactive
@@ -456,13 +460,13 @@ def _submenu_manage_voices(state: dict, app_config) -> None:
     _wizard_execute(inquirer.text(message="Press Enter to return to job setup..."))
 
 
-def _state_to_job_kwargs(state: dict) -> dict:
+def _state_to_job_kwargs(state: WizardState) -> dict[str, Any]:
     """Convert wizard state dict to job kwargs."""
     from .state import build_job_kwargs_from_state
     return build_job_kwargs_from_state(state)
 
 
-def _step_parse(state: dict, app_config) -> dict:
+def _step_parse(state: WizardState, app_config) -> WizardState:
     """Parse step: chapter selection."""
     from .chapter_selection import _prompt_chapter_preset_and_selection
 
@@ -477,14 +481,14 @@ def _step_parse(state: dict, app_config) -> dict:
         return state
 
 
-def _step_voice(state: dict, app_config) -> dict:
+def _step_voice(state: WizardState, app_config) -> WizardState:
     """Voice step (single-voice): narrator voice selection."""
     from .voice_selection import _edit_narrator_voice
 
     return _edit_narrator_voice(state, app_config)
 
 
-def _step_voices(state: dict, app_config) -> dict:
+def _step_voices(state: WizardState, app_config) -> WizardState:
     """Voices step (multi/chapter-voice): narrator voice, series, and chapter assignment."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice, Separator
@@ -536,7 +540,7 @@ def _step_voices(state: dict, app_config) -> dict:
     return state
 
 
-def _step_narration(state: dict, app_config) -> dict:
+def _step_narration(state: WizardState, app_config) -> WizardState:
     """Narration mode menu: pick single, chapter, or multi-voice once."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice, Separator
@@ -576,7 +580,7 @@ def _step_narration(state: dict, app_config) -> dict:
             )
 
 
-def _step_generate(state: dict, app_config) -> dict:
+def _step_generate(state: WizardState, app_config) -> WizardState:
     """Generate step: TTS execution, quality, encoding, post-processing, text prep, output."""
     from InquirerPy import inquirer
     from InquirerPy.base.control import Choice, Separator
@@ -631,21 +635,21 @@ def _step_generate(state: dict, app_config) -> dict:
     return state
 
 
-def _step_summary_parse(state: dict, app_config) -> str:
+def _step_summary_parse(state: WizardState, app_config) -> str:
     chapter_sel = state.get("chapter_selection", {})
     preset = chapter_sel.get("preset", getattr(app_config, "default_chapter_preset", "content-only"))
     included = chapter_sel.get("included", [])
     return f"{preset} · {len(included)} chapters" if included else preset
 
 
-def _step_summary_generate(state: dict, app_config) -> str:
+def _step_summary_generate(state: WizardState, app_config) -> str:
     tts_exec = state.get("tts_execution_mode") or "local"
     bitrate = (state.get("quality_overrides") or {}).get("job_m4b_bitrate") or getattr(app_config, "m4b_bitrate", "96k")
     temp = (state.get("quality_overrides") or {}).get("job_temp") or getattr(app_config, "temp", 0.7)
     return f"{tts_exec} · {bitrate} · temp {temp}"
 
 
-def _build_step_choices(state: dict, app_config, mode: str | None = None) -> list:
+def _build_step_choices(state: WizardState, app_config, mode: str | None = None) -> list:
     """Build InquirerPy select choices for the step overview screen."""
     from InquirerPy.base.control import Choice, Separator
     from .state import state_source
