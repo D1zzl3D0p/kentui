@@ -53,8 +53,6 @@ class WizardState(_WizardStateRequired, total=False):
     voice_assignment_mode: str
     simple_male_voice: str
     simple_female_voice: str
-    # Set by set_attribution_config when attribution execution mode is chosen
-    job_attribution_execution_mode_override: str
 
 
 @dataclass(frozen=True)
