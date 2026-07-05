@@ -471,198 +471,293 @@ def _prompt_restore_from_cache(
     return CacheRestoreDecision("fresh")
 
 
+@dataclass(frozen=True)
+class MultiVoiceParams:
+    """Resolved NLP/attribution parameters for a multi-voice job.
+
+    Pure value object: computed once from job_kwargs + AppConfig, then read by
+    the orchestrator and the call-kwarg builders below.
+    """
+
+    nlp_provider: str
+    nlp_model: str
+    discovery_method: str
+    attribution_provider: str
+    attribution_model: str
+    openrouter_attribution_concurrency: int
+    openrouter_discovery_concurrency: int
+    attribution_max_quotes_per_call: int
+    attribution_review_confidence: bool
+    review_model: str
+    advanced_attribution_active: bool
+    series_slug: str | None
+    narrator_voice: str
+
+
+def resolve_multi_voice_params(job_kwargs: dict, app_config) -> MultiVoiceParams:
+    """Resolve all NLP/attribution parameters (job override > config default). Pure."""
+    def _or_default(key: str, config_attr: str, default):
+        value = job_kwargs.get(key)
+        if value is None:
+            return getattr(app_config, config_attr, default)
+        return value
+
+    nlp_provider = job_kwargs.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
+    nlp_model = job_kwargs.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
+    return MultiVoiceParams(
+        nlp_provider=nlp_provider,
+        nlp_model=nlp_model,
+        discovery_method=job_kwargs.get("job_character_discovery_method") or "auto",
+        attribution_provider=job_kwargs.get("job_attribution_provider") or nlp_provider,
+        attribution_model=job_kwargs.get("job_attribution_model") or nlp_model,
+        openrouter_attribution_concurrency=(
+            job_kwargs.get("job_openrouter_attribution_concurrency")
+            or getattr(app_config, "nlp_openrouter_attribution_concurrency", 4)
+        ),
+        openrouter_discovery_concurrency=(
+            job_kwargs.get("job_openrouter_discovery_concurrency")
+            or getattr(app_config, "nlp_openrouter_discovery_concurrency", 4)
+        ),
+        attribution_max_quotes_per_call=_or_default(
+            "job_attribution_max_quotes_per_call", "nlp_attribution_max_quotes_per_call", 0
+        ),
+        attribution_review_confidence=_or_default(
+            "job_attribution_review_confidence", "nlp_attribution_review_confidence", False
+        ),
+        review_model=_or_default("job_attribution_review_model", "nlp_review_model", ""),
+        advanced_attribution_active=_has_advanced_attribution_settings(job_kwargs, app_config),
+        series_slug=job_kwargs.get("series_slug"),
+        narrator_voice=job_kwargs.get("voice", "alba"),
+    )
+
+
+def with_voice_assignment_mode(job_kwargs: dict, mode: str) -> dict:
+    """Return job_kwargs with the voice assignment mode set. Pure."""
+    return {**job_kwargs, "voice_assignment_mode": mode}
+
+
+def with_simple_voices(job_kwargs: dict, male_voice: str, female_voice: str) -> dict:
+    """Return job_kwargs with the simple male/female voices set. Pure."""
+    return {**job_kwargs, "simple_male_voice": male_voice, "simple_female_voice": female_voice}
+
+
+def with_speaker_voices(job_kwargs: dict, speaker_voices: dict) -> dict:
+    """Return job_kwargs with per-character speaker voices set. Pure."""
+    return {**job_kwargs, "speaker_voices": speaker_voices}
+
+
+def with_annotated_path(job_kwargs: dict, cache_path) -> dict:
+    """Return job_kwargs pointing at the annotated-chapters cache. Pure."""
+    return {**job_kwargs, "annotated_chapters_path": str(cache_path)}
+
+
+def as_single_voice(job_kwargs: dict) -> dict:
+    """Return job_kwargs downgraded to single-voice narration. Pure."""
+    updated = {**job_kwargs, "narration_mode": "single"}
+    updated.pop("speaker_voices", None)
+    return updated
+
+
+def assignment_source(attributed_result, scan_result):
+    """Prefer the attributed result for voice assignment, else the raw scan. Pure."""
+    return attributed_result or scan_result
+
+
+def fast_scan_kwargs(params: MultiVoiceParams) -> dict:
+    """Keyword arguments for _run_fast_scan (excluding use_cache). Pure."""
+    return {
+        "nlp_provider": params.nlp_provider,
+        "series_slug": params.series_slug,
+        "discovery_method": params.discovery_method,
+        "openrouter_discovery_concurrency": params.openrouter_discovery_concurrency,
+    }
+
+
+def attribution_only_kwargs(params: MultiVoiceParams) -> dict:
+    """Keyword arguments for _run_attribution_only (excluding use_cache). Pure."""
+    return {
+        "nlp_provider": params.nlp_provider,
+        "attribution_provider": params.attribution_provider,
+        "attribution_model": params.attribution_model,
+        "openrouter_attribution_concurrency": params.openrouter_attribution_concurrency,
+        "attribution_max_quotes_per_call": params.attribution_max_quotes_per_call,
+        "attribution_review_confidence": params.attribution_review_confidence,
+        "review_model": params.review_model,
+    }
+
+
+def full_analysis_kwargs(params: MultiVoiceParams) -> dict:
+    """Keyword arguments for _run_full_analysis (excluding use_cache). Pure."""
+    return {
+        "nlp_provider": params.nlp_provider,
+        "series_slug": params.series_slug,
+        "attribution_provider": params.attribution_provider,
+        "attribution_model": params.attribution_model,
+        "openrouter_discovery_concurrency": params.openrouter_discovery_concurrency,
+        "openrouter_attribution_concurrency": params.openrouter_attribution_concurrency,
+        "attribution_max_quotes_per_call": params.attribution_max_quotes_per_call,
+        "attribution_review_confidence": params.attribution_review_confidence,
+        "review_model": params.review_model,
+        "discovery_method": params.discovery_method,
+    }
+
+
+def _prompt_voice_assignment_mode() -> str | None:
+    """Ask the user which voice assignment strategy to use. Side-effecting edge."""
+    from InquirerPy import inquirer
+
+    return _wizard_execute(inquirer.select(
+        message="Character voice assignment mode:",
+        choices=[
+            {"name": "Simple   — all males → one voice, all females → another", "value": "simple"},
+            {"name": "Advanced — individual voice per character", "value": "advanced"},
+        ],
+        default="advanced",
+    ))
+
+
+def _assign_speaker_voices(source, params: MultiVoiceParams, mode, male_voice, female_voice) -> dict:
+    """Prompt for per-character voices for the given result. Side-effecting edge."""
+    return _prompt_multivoice_character_voices(
+        source,
+        params.narrator_voice,
+        excluded_voices=[params.narrator_voice],
+        mode=mode,
+        simple_male_voice=male_voice,
+        simple_female_voice=female_voice,
+    )
+
+
 def _prepare_multi_voice(job_kwargs: dict, book_path: Path, app_config) -> dict:
     """For multi-voice jobs: check NLP caches upfront, run fast_scan, prompt voice assignments, run attribution.
 
-    If cached roster or attribution data exists for the book, prompts the user to restore from it.
-    Restoring from attribution skips both NLP steps. Restoring from a roster skips only fast_scan.
-
-    Returns updated job_kwargs with speaker_voices and annotated_chapters_path set.
-    Falls back to single-voice on failure.
+    Orchestration edge: threads the explicit job_kwargs state through the pure
+    step functions above while performing prompts, scans, and IO here. If cached
+    roster or attribution data exists, prompts the user to restore from it —
+    attribution restore skips both NLP steps, roster restore skips only fast_scan.
+    Falls back to single-voice on scan failure.
     """
-    nlp_provider = job_kwargs.get("job_nlp_provider") or getattr(app_config, "nlp_provider", "ollama")
-    nlp_model = job_kwargs.get("job_nlp_model") or getattr(app_config, "nlp_model", "llama3.2")
-    discovery_method = job_kwargs.get("job_character_discovery_method") or "auto"
-    attribution_provider = job_kwargs.get("job_attribution_provider") or nlp_provider
-    attribution_model = job_kwargs.get("job_attribution_model") or nlp_model
-    openrouter_concurrency = job_kwargs.get("job_openrouter_attribution_concurrency") or getattr(
-        app_config,
-        "nlp_openrouter_attribution_concurrency",
-        4,
-    )
-    attribution_max_quotes_per_call = job_kwargs.get("job_attribution_max_quotes_per_call")
-    if attribution_max_quotes_per_call is None:
-        attribution_max_quotes_per_call = getattr(app_config, "nlp_attribution_max_quotes_per_call", 0)
-    attribution_review_confidence = job_kwargs.get("job_attribution_review_confidence")
-    if attribution_review_confidence is None:
-        attribution_review_confidence = getattr(app_config, "nlp_attribution_review_confidence", False)
-    review_model = job_kwargs.get("job_attribution_review_model")
-    if review_model is None:
-        review_model = getattr(app_config, "nlp_review_model", "")
-    advanced_attribution_active = _has_advanced_attribution_settings(job_kwargs, app_config)
-    series_slug = job_kwargs.get("series_slug")
-    narrator_voice = job_kwargs.get("voice", "alba")
+    params = resolve_multi_voice_params(job_kwargs, app_config)
     voice_assignment_mode = job_kwargs.get("voice_assignment_mode")
     simple_male_voice = job_kwargs.get("simple_male_voice")
     simple_female_voice = job_kwargs.get("simple_female_voice")
 
     if voice_assignment_mode is None:
-        from InquirerPy import inquirer
-
-        voice_assignment_mode = _wizard_execute(inquirer.select(
-            message="Character voice assignment mode:",
-            choices=[
-                {
-                    "name": "Simple   — all males → one voice, all females → another",
-                    "value": "simple",
-                },
-                {
-                    "name": "Advanced — individual voice per character",
-                    "value": "advanced",
-                },
-            ],
-            default="advanced",
-        ))
+        voice_assignment_mode = _prompt_voice_assignment_mode()
         if voice_assignment_mode is not None:
-            job_kwargs = {**job_kwargs, "voice_assignment_mode": voice_assignment_mode}
+            job_kwargs = with_voice_assignment_mode(job_kwargs, voice_assignment_mode)
 
     if voice_assignment_mode == "simple" and not (simple_male_voice and simple_female_voice):
         simple_male_voice, simple_female_voice = _prompt_simple_voice_pair(
-            narrator_voice,
-            {
-                "simple_male_voice": simple_male_voice,
-                "simple_female_voice": simple_female_voice,
-            },
+            params.narrator_voice,
+            {"simple_male_voice": simple_male_voice, "simple_female_voice": simple_female_voice},
         )
-        job_kwargs = {
-            **job_kwargs,
-            "simple_male_voice": simple_male_voice,
-            "simple_female_voice": simple_female_voice,
-        }
+        job_kwargs = with_simple_voices(job_kwargs, simple_male_voice, simple_female_voice)
 
-    # Upfront cache check — may skip NLP steps entirely
+    # Upfront cache check — may skip NLP steps entirely.
     cache_decision = _prompt_restore_from_cache(
         book_path,
-        allow_attribution_restore=not advanced_attribution_active,
+        allow_attribution_restore=not params.advanced_attribution_active,
     )
-    scan_result = None
 
-    if cache_decision.kind in {"roster", "attribution"} and cache_decision.result is not None:
-        result = cache_decision.result
-        if cache_decision.kind == "attribution" and cache_decision.cache_path:
-            # Full restoration: skip both character scan and attribution
-            speaker_voices = _prompt_multivoice_character_voices(
-                result,
-                narrator_voice,
-                excluded_voices=[narrator_voice],
-                mode=voice_assignment_mode,
-                simple_male_voice=simple_male_voice,
-                simple_female_voice=simple_female_voice,
-            )
-            job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
-            job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_decision.cache_path)}
-            return job_kwargs
-        # Roster restoration skips character scan, then runs attribution-only below.
-        scan_result = result
-    else:
-        # No cache restored — run Stage 1-2 character scan
+    restored = _restore_from_cache_or_none(cache_decision)
+    if restored is not None and cache_decision.kind == "attribution":
+        # Full restoration: skip both character scan and attribution.
+        speaker_voices = _assign_speaker_voices(
+            restored, params, voice_assignment_mode, simple_male_voice, simple_female_voice
+        )
+        job_kwargs = with_speaker_voices(job_kwargs, speaker_voices)
+        return with_annotated_path(job_kwargs, cache_decision.cache_path)
+
+    scan_result = restored
+    if scan_result is None:
         scan_result = _run_fast_scan(
-            book_path, nlp_model,
-            nlp_provider=nlp_provider,
-            series_slug=series_slug,
-            discovery_method=discovery_method,
-            openrouter_discovery_concurrency=job_kwargs.get("job_openrouter_discovery_concurrency")
-            or getattr(app_config, "nlp_openrouter_discovery_concurrency", 4),
-            use_cache=False,  # upfront picker already showed all caches
+            book_path, params.nlp_model, use_cache=False, **fast_scan_kwargs(params)
         )
         if scan_result is None:
-            from InquirerPy import inquirer
-            from InquirerPy.base.control import Choice
+            return _handle_scan_failure(job_kwargs)
 
-            console.print("[red]Character scan failed.[/red]")
-            action = _wizard_execute(inquirer.select(
-                message="How do you want to proceed?",
-                choices=[
-                    Choice("single", "Continue in single-voice mode"),
-                    Choice("cancel", "Cancel — abort the job"),
-                ],
-            ))
-            if action == "cancel" or action is None:
-                raise KeyboardInterrupt("User cancelled after scan failure")
-            job_kwargs = {**job_kwargs, "narration_mode": "single"}
-            job_kwargs.pop("speaker_voices", None)
-            return job_kwargs
+    attributed_result, cache_path = _run_attribution(
+        book_path, job_kwargs, params, scan_result, cache_decision
+    )
 
+    if cache_path:
+        speaker_voices = _assign_speaker_voices(
+            assignment_source(attributed_result, scan_result),
+            params, voice_assignment_mode, simple_male_voice, simple_female_voice,
+        )
+        job_kwargs = with_speaker_voices(job_kwargs, speaker_voices)
+        return with_annotated_path(job_kwargs, cache_path)
+
+    # Attribution produced no cache — assign by character and confirm.
+    speaker_voices = _assign_speaker_voices(
+        scan_result, params, voice_assignment_mode, simple_male_voice, simple_female_voice
+    )
+    job_kwargs = with_speaker_voices(job_kwargs, speaker_voices)
+    _confirm_attribution_failure()
+    return job_kwargs
+
+
+def _restore_from_cache_or_none(cache_decision):
+    """Return a restored result if the decision carries one, else None."""
+    if cache_decision.kind in {"roster", "attribution"} and cache_decision.result is not None:
+        return cache_decision.result
+    return None
+
+
+def _handle_scan_failure(job_kwargs: dict) -> dict:
+    """Prompt after a failed character scan; downgrade to single voice or abort."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice
+
+    console.print("[red]Character scan failed.[/red]")
+    action = _wizard_execute(inquirer.select(
+        message="How do you want to proceed?",
+        choices=[
+            Choice("single", "Continue in single-voice mode"),
+            Choice("cancel", "Cancel — abort the job"),
+        ],
+    ))
+    if action == "cancel" or action is None:
+        raise KeyboardInterrupt("User cancelled after scan failure")
+    return as_single_voice(job_kwargs)
+
+
+def _run_attribution(book_path, job_kwargs, params, scan_result, cache_decision):
+    """Run attribution: attribution-only when a roster exists, else full analysis."""
     roster = getattr(scan_result, "roster", None)
-    attributed_result = None
     if roster is not None:
-        attributed_result, cache_path = _run_attribution_only(
+        return _run_attribution_only(
             book_path,
             roster,
             job_kwargs,
-            nlp_model,
-            nlp_provider=nlp_provider,
-            attribution_provider=attribution_provider,
-            attribution_model=attribution_model,
-            openrouter_attribution_concurrency=openrouter_concurrency,
-            attribution_max_quotes_per_call=attribution_max_quotes_per_call,
-            attribution_review_confidence=attribution_review_confidence,
-            review_model=review_model,
+            params.nlp_model,
             use_cache=cache_decision.kind != "fresh",
+            **attribution_only_kwargs(params),
         )
-    else:
-        attributed_result, cache_path = _run_full_analysis(
-            book_path, nlp_model,
-            nlp_provider=nlp_provider,
-            series_slug=series_slug,
-            attribution_provider=attribution_provider,
-            attribution_model=attribution_model,
-            openrouter_discovery_concurrency=job_kwargs.get("job_openrouter_discovery_concurrency")
-            or getattr(app_config, "nlp_openrouter_discovery_concurrency", 4),
-            openrouter_attribution_concurrency=openrouter_concurrency,
-            attribution_max_quotes_per_call=attribution_max_quotes_per_call,
-            attribution_review_confidence=attribution_review_confidence,
-            review_model=review_model,
-            discovery_method=discovery_method,
-            use_cache=not cache_decision.disables_later_cache_reads,
-        )
-    if cache_path:
-        assignment_source = attributed_result or scan_result
-        speaker_voices = _prompt_multivoice_character_voices(
-            assignment_source,
-            narrator_voice,
-            excluded_voices=[narrator_voice],
-            mode=voice_assignment_mode,
-            simple_male_voice=simple_male_voice,
-            simple_female_voice=simple_female_voice,
-        )
-        job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
-        job_kwargs = {**job_kwargs, "annotated_chapters_path": str(cache_path)}
-    else:
-        from InquirerPy import inquirer
-        from InquirerPy.base.control import Choice
+    return _run_full_analysis(
+        book_path,
+        params.nlp_model,
+        use_cache=not cache_decision.disables_later_cache_reads,
+        **full_analysis_kwargs(params),
+    )
 
-        console.print("[yellow]Quote attribution failed — per-segment voice switching will be disabled.[/yellow]")
-        speaker_voices = _prompt_multivoice_character_voices(
-            scan_result,
-            narrator_voice,
-            excluded_voices=[narrator_voice],
-            mode=voice_assignment_mode,
-            simple_male_voice=simple_male_voice,
-            simple_female_voice=simple_female_voice,
-        )
-        job_kwargs = {**job_kwargs, "speaker_voices": speaker_voices}
-        action = _wizard_execute(inquirer.select(
-            message="Attribution failed. How do you want to proceed?",
-            choices=[
-                Choice("continue", "Continue (voices assigned by character, not per quote)"),
-                Choice("cancel", "Cancel"),
-            ],
-        ))
-        if action == "cancel" or action is None:
-            raise KeyboardInterrupt("User cancelled after attribution failure")
 
-    return job_kwargs
+def _confirm_attribution_failure() -> None:
+    """Prompt to continue (character-level voices) or cancel after attribution fails."""
+    from InquirerPy import inquirer
+    from InquirerPy.base.control import Choice
+
+    console.print("[yellow]Quote attribution failed — per-segment voice switching will be disabled.[/yellow]")
+    action = _wizard_execute(inquirer.select(
+        message="Attribution failed. How do you want to proceed?",
+        choices=[
+            Choice("continue", "Continue (voices assigned by character, not per quote)"),
+            Choice("cancel", "Cancel"),
+        ],
+    ))
+    if action == "cancel" or action is None:
+        raise KeyboardInterrupt("User cancelled after attribution failure")
 
 
 def _build_processing_config(job_kwargs: dict, app_config):
