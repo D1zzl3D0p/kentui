@@ -105,6 +105,8 @@ def _ensure_compiled_voice_catalog() -> None:
         return
 
     console.print("[green]Compiled voices downloaded.[/green]")
+    from .voice_selection import invalidate_voice_cache
+    invalidate_voice_cache()
 
 
 def _voice_table(voices) -> Table:
@@ -217,6 +219,8 @@ def cmd_voices_download(args) -> int:
         return 1
 
     console.print("[green]Done.[/green]")
+    from .voice_selection import invalidate_voice_cache
+    invalidate_voice_cache()
     return 0
 
 

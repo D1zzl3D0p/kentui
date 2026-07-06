@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from rich.table import Table
 
+from .. import kenkui_api as kenkui
 from ..console import console
 from .nlp_configuration import _prompt_nlp_provider
 from .wizard_flow import _wizard_execute
@@ -14,14 +15,45 @@ from .wizard_flow import _wizard_execute
 if TYPE_CHECKING:
     from .state import WizardState
 
+# ---------------------------------------------------------------------------
+# Session-scoped voice-list cache
+# ---------------------------------------------------------------------------
+
+_voice_cache: list | None = None
+
+
+class _SessionVoiceCache:
+    """Cache kenkui.list_voices() for the duration of one wizard session."""
+
+    @staticmethod
+    def get_all() -> list:
+        global _voice_cache
+        if _voice_cache is None:
+            _voice_cache = kenkui.list_voices()
+        return _voice_cache
+
+    @staticmethod
+    def get_by_gender(gender: str) -> list:
+        voices = _SessionVoiceCache.get_all()
+        gender_lower = gender.lower()
+        return [v for v in voices if (getattr(v, "gender", None) or "").lower() == gender_lower]
+
+
+def invalidate_voice_cache() -> None:
+    """Reset the session voice cache so the next call re-fetches from the API."""
+    global _voice_cache
+    _voice_cache = None
+
+
+# ---------------------------------------------------------------------------
+
 
 def _build_voice_choices() -> list[dict]:
     """Return InquirerPy-compatible choice list for voice selection (local registry)."""
-    from .. import kenkui_api as kenkui
     from .voice_metadata import voice_id, voice_label, voice_source_group
 
     choices: list[dict] = []
-    voices = kenkui.list_voices()
+    voices = _SessionVoiceCache.get_all()
 
     def _by_source(source: str):
         return [v for v in voices if voice_source_group(v) == source]
@@ -131,12 +163,11 @@ def _gender_bucket(pronoun: str | None) -> str:
 
 
 def _assignment_voice_pools(excluded_voices: list[str] | None = None) -> dict[str, list[str]]:
-    from .. import kenkui_api as kenkui
     from .voice_metadata import voice_excluded, voice_id
 
     excluded = set(excluded_voices or [])
     pools: dict[str, list[str]] = {"male": [], "female": [], "other": []}
-    for voice in kenkui.list_voices():
+    for voice in _SessionVoiceCache.get_all():
         vid = voice_id(voice)
         if not vid or vid in excluded or voice_excluded(voice):
             continue
@@ -665,11 +696,10 @@ def _prompt_simple_voice_assignment(characters, narrator_voice: str) -> dict[str
 
 def _prompt_simple_voice_pair(narrator_voice: str, defaults: dict | None = None) -> tuple[str, str]:
     """Prompt for the two simple-mode character voices before roster discovery."""
-    from .. import kenkui_api as kenkui
     from .voice_metadata import voice_id
 
-    male_voices = [voice_id(v) for v in kenkui.list_voices(gender="Male")]
-    female_voices = [voice_id(v) for v in kenkui.list_voices(gender="Female")]
+    male_voices = [voice_id(v) for v in _SessionVoiceCache.get_by_gender("Male")]
+    female_voices = [voice_id(v) for v in _SessionVoiceCache.get_by_gender("Female")]
 
     male_pool = [v for v in male_voices if v != narrator_voice] or male_voices
     female_pool = [v for v in female_voices if v != narrator_voice] or female_voices
