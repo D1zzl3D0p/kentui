@@ -22,7 +22,7 @@ from rich.table import Table
 from .. import kenkui_api
 from ..console import console
 
-_NLP_CACHE_DIR = kenkui_api.CACHE_DIR / "nlp_cache"
+_NLP_CACHE_DIR = kenkui_api.nlp_cache_dir()
 _BOOK_CACHE_FILE = kenkui_api.CACHE_DIR / "book_cache.json"
 _SERIES_DIR = kenkui_api.CONFIG_DIR / "series"       # user-configured, not regeneratable
 _BOOKNLP_CACHE_DIR = kenkui_api.CACHE_DIR / "booknlp_cache"

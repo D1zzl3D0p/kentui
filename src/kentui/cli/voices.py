@@ -251,7 +251,7 @@ def cmd_voices_cast(args) -> None:
     from .. import kenkui_api
 
     query: str = getattr(args, "title", "").lower().strip()
-    cache_dir = kenkui_api.CACHE_DIR / "nlp_cache"
+    cache_dir = kenkui_api.nlp_cache_dir()
 
     if not cache_dir.exists():
         console.print("[yellow]No NLP cache found. Run a multi-voice job first.[/yellow]")

@@ -378,8 +378,6 @@ def build_job_kwargs_from_state(state: WizardState) -> dict[str, Any]:
         kwargs["job_post_processing_enabled"] = state["pp_enabled_override"]
     if state.get("job_nlp_execution_mode") is not None:
         kwargs["job_nlp_execution_mode"] = state["job_nlp_execution_mode"]
-    if state.get("job_openrouter_discovery_concurrency") is not None:
-        kwargs["job_openrouter_discovery_concurrency"] = state["job_openrouter_discovery_concurrency"]
     if state.get("job_attribution_execution_mode") is not None:
         kwargs["job_attribution_execution_mode"] = state["job_attribution_execution_mode"]
     if state.get("tts_execution_mode") is not None:
