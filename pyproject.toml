@@ -16,7 +16,7 @@ classifiers = [
 ]
 
 dependencies = [
-  "kenkui>=2.2.1",
+  "kenkui>=2.3.0",
   "inquirerpy>=0.3.4",
   "rich>=13.0.0",
   "simpleaudio>=1.0.4",
@@ -27,14 +27,6 @@ kentui = "kentui.__main__:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0.0", "pytest-cov>=4.0.0"]
-
-# QP Task 16: the model-name normalization, voice-metadata, and nlp_cache_dir
-# helpers were consolidated into kenkui but are not yet published to PyPI. Point
-# the dev environment at the local kenkui checkout so tests exercise the new
-# public API. REMOVE this block and bump the pin to `kenkui>=2.3.0` once kenkui
-# 2.3.0 (which ships these APIs) is released.
-[tool.uv.sources]
-kenkui = { path = "../kenkui", editable = true }
 
 [project.urls]
 "Homepage" = "https://github.com/D1zzl3D0p/kentui"
