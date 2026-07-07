@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
-import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
+
+# Model-name normalization now lives in kenkui (public API added for the next
+# kenkui release, 2.3.0). Re-exported through the kenkui_api boundary so callers
+# keep importing it from this module while the duplicated logic is removed.
+from ..kenkui_api import normalize_model_for_provider  # noqa: F401
 
 
 @dataclass(frozen=True)
@@ -49,14 +53,6 @@ DEFAULT_PROVIDER_MODELS: dict[str, list[str]] = {
 }
 
 _MODEL_LIST_TIMEOUT_SECONDS = 6
-_ANTHROPIC_CANONICAL_OPENROUTER_RE = re.compile(
-    r"^(?P<prefix>(?:openrouter/)?anthropic/)claude-"
-    r"(?P<major>\d+)\.(?P<minor>\d+)-(?P<name>[a-z][a-z0-9-]*)-(?P<date>\d{8})$"
-)
-_ANTHROPIC_FIRST_PARTY_RE = re.compile(
-    r"^(?P<prefix>(?:anthropic/)?)claude-"
-    r"(?P<major>\d+)\.(?P<minor>\d+)-(?P<name>[a-z][a-z0-9-]*)-(?P<date>\d{8})$"
-)
 _STRICT_JSON_SCHEMA_PARAMETERS = frozenset(
     {
         "response_format",
@@ -87,43 +83,6 @@ def default_model_for_provider(provider: str) -> str:
 def fallback_models_for_provider(provider: str) -> list[str]:
     """Return curated defaults used when live discovery is unavailable."""
     return list(DEFAULT_PROVIDER_MODELS.get(provider, []))
-
-
-def normalize_model_for_provider(provider: str, model: str) -> str:
-    """Normalize known provider model aliases before passing them to kenkui.
-
-    OpenRouter exposes Anthropic canonical slugs like
-    ``anthropic/claude-4.5-sonnet-20250929`` alongside shorter model ids like
-    ``anthropic/claude-sonnet-4.5``. LiteLLM's OpenRouter integration expects
-    the shorter id for routing metadata, so normalize user-entered or restored
-    canonical slugs at the UI boundary.
-    """
-    normalized_provider = provider.lower().strip()
-    value = (model or "").strip()
-    if not value:
-        return value
-
-    if normalized_provider == "openrouter" or (
-        normalized_provider == "litellm" and value.startswith("openrouter/")
-    ):
-        match = _ANTHROPIC_CANONICAL_OPENROUTER_RE.match(value)
-        if match:
-            groups = match.groupdict()
-            return (
-                f"{groups['prefix']}claude-{groups['name']}-"
-                f"{groups['major']}.{groups['minor']}"
-            )
-
-    if normalized_provider in {"anthropic", "litellm"}:
-        match = _ANTHROPIC_FIRST_PARTY_RE.match(value)
-        if match:
-            groups = match.groupdict()
-            return (
-                f"{groups['prefix']}claude-{groups['name']}-"
-                f"{groups['major']}-{groups['minor']}-{groups['date']}"
-            )
-
-    return value
 
 
 def discover_models(provider: str, api_key: str = "") -> list[ModelCatalogEntry]:

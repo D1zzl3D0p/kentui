@@ -30,7 +30,7 @@ def _tui_execute(prompt):
 # Filesystem helpers
 # ---------------------------------------------------------------------------
 
-_NLP_CACHE_DIR = kenkui_api.CACHE_DIR / "nlp_cache"
+_NLP_CACHE_DIR = kenkui_api.nlp_cache_dir()
 _BOOK_CACHE_FILE = kenkui_api.CACHE_DIR / "book_cache.json"
 _SERIES_DIR = kenkui_api.CONFIG_DIR / "series"
 _BOOKNLP_CACHE_DIR = kenkui_api.CACHE_DIR / "booknlp_cache"

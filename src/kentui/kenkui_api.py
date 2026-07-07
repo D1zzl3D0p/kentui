@@ -62,6 +62,8 @@ _EXPORTS = frozenset(
         "match_characters",
         "merge_speaker_voices",
         "nlp_attribution_cache_path",
+        "nlp_cache_dir",
+        "normalize_model_for_provider",
         "parse_book",
         "prepare_voice_preview",
         "recommend_narrator",
@@ -74,6 +76,11 @@ _EXPORTS = frozenset(
         "slugify",
         "suggest_cast",
         "supported_ebook_extensions",
+        "voice_excluded",
+        "voice_id",
+        "voice_label",
+        "voice_source",
+        "voice_source_group",
     }
 )
 

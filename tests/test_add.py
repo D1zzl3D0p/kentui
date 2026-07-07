@@ -304,7 +304,7 @@ class TestAttributionConcurrencyState:
         state = init_confirmation_state(fake_epub, app_config, {})
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_nlp_backend",
+            "kentui.cli.nlp_configuration._prompt_nlp_backend",
             lambda app_config, default_execution_mode="local", **_kwargs: (
                 "openrouter",
                 default_execution_mode,
@@ -326,7 +326,7 @@ class TestAttributionConcurrencyState:
             "InquirerPy.base.control",
             SimpleNamespace(Choice=lambda *args, **kwargs: SimpleNamespace(args=args, kwargs=kwargs)),
         )
-        monkeypatch.setattr("kentui.cli.add._wizard_execute", lambda prompt: prompt.value)
+        monkeypatch.setattr("kentui.cli.nlp_configuration._wizard_execute", lambda prompt: prompt.value)
 
         updated = _step_characters(state, app_config)
 
@@ -350,7 +350,7 @@ class TestAttributionConcurrencyState:
         state = init_confirmation_state(fake_epub, app_config, {})
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_nlp_backend",
+            "kentui.cli.nlp_configuration._prompt_nlp_backend",
             lambda app_config, default_execution_mode="local", **_kwargs: (
                 "openrouter",
                 default_execution_mode,
@@ -358,11 +358,11 @@ class TestAttributionConcurrencyState:
             ),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_openrouter_attribution_concurrency",
+            "kentui.cli.nlp_configuration._prompt_openrouter_attribution_concurrency",
             lambda app_config, current_value=None: current_value,
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_attribution_review_model",
+            "kentui.cli.nlp_configuration._prompt_attribution_review_model",
             lambda app_config, current_value=None, **_kwargs: current_value or "",
         )
 
@@ -389,7 +389,7 @@ class TestAttributionConcurrencyState:
         state = init_confirmation_state(fake_epub, app_config, {})
 
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_nlp_backend",
+            "kentui.cli.nlp_configuration._prompt_nlp_backend",
             lambda app_config, default_execution_mode="local", **_kwargs: (
                 "openrouter",
                 default_execution_mode,
@@ -397,11 +397,11 @@ class TestAttributionConcurrencyState:
             ),
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_openrouter_attribution_concurrency",
+            "kentui.cli.nlp_configuration._prompt_openrouter_attribution_concurrency",
             lambda app_config, current_value=None: current_value,
         )
         monkeypatch.setattr(
-            "kentui.cli.add._prompt_attribution_review_model",
+            "kentui.cli.nlp_configuration._prompt_attribution_review_model",
             lambda app_config, current_value=None, **_kwargs: "job-reviewer",
         )
 
@@ -607,7 +607,7 @@ class TestAutoAssignVoices:
         self, monkeypatch
     ):
         from kentui import kenkui_api
-        from kentui.cli import add
+        from kentui.cli import add, voice_selection
 
         voices = [
             SimpleNamespace(voice_id="narrator", gender="Female", pool_enabled=True),
@@ -629,7 +629,7 @@ class TestAutoAssignVoices:
                 return None
 
         monkeypatch.setattr(kenkui_api, "list_voices", lambda: voices)
-        monkeypatch.setattr(add.random, "SystemRandom", StableSystemRandom)
+        monkeypatch.setattr(voice_selection.random, "SystemRandom", StableSystemRandom)
 
         assigned, conflicts = add._auto_assign_voices(characters, "narrator")
 

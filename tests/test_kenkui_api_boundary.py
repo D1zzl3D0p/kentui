@@ -55,7 +55,7 @@ def test_generate_builds_complete_processing_config(tmp_path, monkeypatch):
 
 
 def test_check_hf_auth_uses_dataclass_status(monkeypatch):
-    from kentui.cli import add
+    from kentui.cli import add, voice_selection
     from kentui import kenkui_api
 
     monkeypatch.setitem(
@@ -63,7 +63,7 @@ def test_check_hf_auth_uses_dataclass_status(monkeypatch):
         "InquirerPy",
         SimpleNamespace(inquirer=SimpleNamespace(secret=lambda **kwargs: object())),
     )
-    monkeypatch.setattr(add, "_wizard_execute", lambda prompt: "hf_token")
+    monkeypatch.setattr(voice_selection, "_wizard_execute", lambda prompt: "hf_token")
     monkeypatch.setattr(kenkui_api, "is_custom_voice", lambda voice: True)
     monkeypatch.setattr(
         kenkui_api,

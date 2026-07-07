@@ -116,7 +116,7 @@ def test_update_task_from_event_uses_structured_units():
 
 def test_add_job_progress_computes_eta_from_progress_event(fake_epub, monkeypatch):
     from kentui import kenkui_api
-    from kentui.cli import add
+    from kentui.cli import add, job_execution
 
     config = type("Config", (), {"output_path": fake_epub.parent})()
     updates = []
@@ -149,7 +149,7 @@ def test_add_job_progress_computes_eta_from_progress_event(fake_epub, monkeypatc
         return True
 
     monkeypatch.setattr(kenkui_api, "load_stage_records", lambda: [_record(chars_per_second=50.0)])
-    monkeypatch.setattr(add, "Progress", FakeProgress)
+    monkeypatch.setattr(job_execution, "Progress", FakeProgress)
     monkeypatch.setattr(kenkui_api, "run_job", fake_run_job)
 
     assert add._run_job_with_progress(config) == 0
@@ -158,7 +158,7 @@ def test_add_job_progress_computes_eta_from_progress_event(fake_epub, monkeypatc
 
 def test_add_job_progress_renders_active_chapters_sorted(fake_epub, monkeypatch):
     from kentui import kenkui_api
-    from kentui.cli import add
+    from kentui.cli import add, job_execution
 
     config = type("Config", (), {"output_path": fake_epub.parent})()
     added = []
@@ -207,7 +207,7 @@ def test_add_job_progress_renders_active_chapters_sorted(fake_epub, monkeypatch)
         return True
 
     monkeypatch.setattr(kenkui_api, "load_stage_records", lambda: [])
-    monkeypatch.setattr(add, "Progress", FakeProgress)
+    monkeypatch.setattr(job_execution, "Progress", FakeProgress)
     monkeypatch.setattr(kenkui_api, "run_job", fake_run_job)
 
     assert add._run_job_with_progress(config) == 0
