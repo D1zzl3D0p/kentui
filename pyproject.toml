@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kentui"
-version = "0.2.0"
+version = "0.2.1"
 description = "Interactive CLI for kenkui — convert ebooks to audiobooks locally"
 readme = "README.md"
 authors = [{ name = "Sumner MacArthur", email = "spn1kolat3sla@gmail.com" }]
