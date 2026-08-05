@@ -267,7 +267,7 @@ def cmd_config(args) -> int:
 
     workers = inquirer.text(
         message="Parallel TTS workers:",
-        default=str(cfg.get("workers", max(2, multiprocessing.cpu_count() - 2))),
+        default=str(cfg.get("workers", kenkui.recommended_workers())),
         validate=_RangeValidator(min_val=1, max_val=multiprocessing.cpu_count()),
         filter=lambda x: int(x.strip()),
     ).execute()

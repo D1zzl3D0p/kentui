@@ -95,6 +95,20 @@ def supported_ebook_extensions() -> frozenset[str]:
     return frozenset(Registry.supported_extensions())
 
 
+def recommended_workers() -> int:
+    """Return kenkui's shared parallel-worker recommendation.
+
+    Thin wrapper so callers get the same default kenkui core uses, without
+    importing ``kenkui.models`` directly (which would violate the
+    single-boundary rule enforced by test_kenkui_api_boundary). Not part of
+    kenkui's top-level public facade, so it can't be resolved via
+    ``__getattr__`` like the ``_EXPORTS`` entries.
+    """
+    from kenkui.models import recommended_workers as _recommended_workers  # noqa: PLC0415
+
+    return _recommended_workers()
+
+
 def setup_logging(name: str = "tui") -> None:
     """Initialise kenkui's rotating file logger.
 

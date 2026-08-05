@@ -16,7 +16,7 @@ classifiers = [
 ]
 
 dependencies = [
-  "kenkui>=2.3.3",
+  "kenkui>=2.3.5",
   "inquirerpy>=0.3.4",
   "rich>=13.0.0",
   "simpleaudio>=1.0.4",
